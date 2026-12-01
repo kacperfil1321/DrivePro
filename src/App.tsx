@@ -10,17 +10,18 @@ import SectionSzkola from './components/SectionSzkola';
 import SectionInfo from './components/SectionInfo';
 import SectionJazdy from './components/SectionJazdy';
 import Modal from './components/Modal';
-import { BookingModal } from './components/BookingModal';
 import Toast, { type ToastMessage } from './components/Toast';
 import LoginScreen, { type UserSession } from './components/LoginScreen';
+import AdminLoginScreen from './components/AdminLoginScreen';
 import { InstructorPanel } from './components/InstructorPanel';
 import { OwnerPanel } from './components/OwnerPanel';
+import { supabase } from './lib/supabase';
 import {
   fetchInstructors,
   fetchBookedRides,
-  bookRideInDatabase,
   parseRideTimestamp,
   formatRideTimeRange,
+  getRideDurationMinutes,
   type Instructor,
   type RideReservation,
 } from './lib/bookingService';
@@ -33,22 +34,19 @@ function uid() {
 // ─── App ───────────────────────────────────────────────────────────────────
 const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
-  const [ownerPreview, setOwnerPreview] = useState(
+  const [adminPanelRequested, setAdminPanelRequested] = useState(
     () => import.meta.env.DEV && new URLSearchParams(window.location.search).has('owner-preview'),
   );
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [activeSection, setActiveSection] = useState<NavSection>('start');
   const [drives, setDrives] = useState<Drive[]>([]);
   const [terminy, setTerminy] = useState<Termin[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // ── Database Data ────────────────────────────────────────────────────────
-  const [instructors, setInstructors] = useState<Instructor[]>([]);
-  const [bookedRides, setBookedRides] = useState<RideReservation[]>([]);
-
   // ── Dynamiczny tytuł strony zależny od roli/panelu ─────────────────────────
   useEffect(() => {
     if (!currentUser) {
-      if (ownerPreview) {
+      if (adminPanelRequested) {
         document.title = 'DrivePro · Panel właściciela';
       } else {
         document.title = 'DrivePro · Logowanie';
@@ -62,7 +60,7 @@ const App: React.FC = () => {
     }
 
     document.title = 'DrivePro · Panel kursanta';
-  }, [currentUser, ownerPreview]);
+  }, [currentUser, adminPanelRequested]);
 
   // Pobieranie danych z Supabase przy zmianie użytkownika / starcie
   useEffect(() => {
@@ -71,9 +69,6 @@ const App: React.FC = () => {
         fetchInstructors(),
         fetchBookedRides(), // wszystkie rezerwacje (do weryfikacji zajętych slotów w kalendarzu rezerwacji)
       ]);
-
-      setInstructors(insData);
-      setBookedRides(allRidesData);
 
       // Dla zalogowanego kursanta pokazujemy tylko JEGO jazdy
       const studentId = currentUser?.role === 'student' ? currentUser.id : undefined;
@@ -90,9 +85,9 @@ const App: React.FC = () => {
         return {
           id: r.id,
           date: parsed.dateStr,
-          timeRange: formatRideTimeRange(parsed.timeStr),
+          timeRange: formatRideTimeRange(parsed.timeStr, r.godzina_do),
           instructor: insName,
-          duration: 120, // każda lekcja trwa 2h
+          duration: getRideDurationMinutes(parsed.timeStr, r.godzina_do),
           status: rDate < new Date() ? 'completed' : 'upcoming',
         };
       });
@@ -108,7 +103,7 @@ const App: React.FC = () => {
             id: `db-${r.id}`,
             title: `${r.typ_jazdy || 'Jazda'} (${insName})`,
             date: parsed.dateStr,
-            time: formatRideTimeRange(parsed.timeStr),
+            time: formatRideTimeRange(parsed.timeStr, r.godzina_do),
             type: 'ride',
           };
         });
@@ -121,7 +116,6 @@ const App: React.FC = () => {
   }, [currentUser]);
 
   // ── Modals ──────────────────────────────────────────────────────────────
-  const [reserveOpen, setReserveOpen] = useState(false);
   const [terminOpen, setTerminOpen] = useState(false);
 
   // Add termin form state
@@ -141,10 +135,42 @@ const App: React.FC = () => {
 
   // Jeśli brak zalogowanego użytkownika -> ekran logowania
   if (!currentUser) {
-    if (ownerPreview) {
-      return <OwnerPanel onExit={() => setOwnerPreview(false)} />;
+    if (adminPanelRequested) {
+      if (isAdminAuthenticated) {
+        return (
+          <>
+            <OwnerPanel
+              onExit={async () => {
+                if (supabase) {
+                  const { error } = await supabase.auth.signOut();
+                  if (error) {
+                    console.error('Błąd wylogowania administratora:', error);
+                    addToast('Nie udało się wylogować administratora.', 'error');
+                    return;
+                  }
+                }
+                setIsAdminAuthenticated(false);
+                setAdminPanelRequested(false);
+              }}
+            />
+            <Toast toasts={toasts} onRemove={removeToast} />
+          </>
+        );
+      }
+
+      return (
+        <AdminLoginScreen
+          onAuthenticated={() => setIsAdminAuthenticated(true)}
+          onCancel={() => setAdminPanelRequested(false)}
+        />
+      );
     }
-    return <LoginScreen onLogin={(session) => setCurrentUser(session)} />;
+    return (
+      <LoginScreen
+        onLogin={(session) => setCurrentUser(session)}
+        onOpenAdmin={() => setAdminPanelRequested(true)}
+      />
+    );
   }
 
   // Jeśli zalogowano jako Instruktor -> dedykowany Panel Instruktora
@@ -161,7 +187,7 @@ const App: React.FC = () => {
         <InstructorPanel
           instructor={activeInstructor}
           onLogout={() => setCurrentUser(null)}
-          onNotify={(msg, type) => addToast(msg, type)}
+          onNotify={addToast}
         />
         <Toast toasts={toasts} onRemove={removeToast} />
       </>
@@ -170,7 +196,7 @@ const App: React.FC = () => {
 
   // Zalogowano jako Kursant -> student profile obliczany dynamicznie z faktycznych jazd
   const completedDrives = drives.filter((d) => d.status === 'completed');
-  const dynamicHoursCompleted = completedDrives.reduce((acc, d) => acc + (d.duration || 120) / 60, 0);
+  const dynamicHoursCompleted = completedDrives.reduce((acc, d) => acc + d.duration / 60, 0);
   const totalCourseHours = MOCK_STUDENT.hoursTotal || 30;
   const dynamicProgress = totalCourseHours > 0 ? Math.round((dynamicHoursCompleted / totalCourseHours) * 100) : 0;
 
@@ -195,63 +221,6 @@ const App: React.FC = () => {
     hoursCompleted: dynamicHoursCompleted,
     hoursTotal: totalCourseHours,
     courseProgress: dynamicProgress,
-  };
-
-  // ── Rezerwacja z bazą Supabase ──────────────────────────────────────────
-  const handleBookingConfirm = async (booking: {
-    instructorId: number;
-    instructorName: string;
-    date: string;
-    time: string;
-    rideType: string;
-    notes: string;
-  }): Promise<boolean | void> => {
-    const result = await bookRideInDatabase({
-      instructorId: booking.instructorId,
-      dateStr: booking.date,
-      timeStr: booking.time,
-      type: booking.rideType,
-      notes: booking.notes,
-      studentId: currentUser.id,
-    });
-
-    if (!result.success) {
-      addToast(result.error || 'Nie udało się zarezerwować terminu', 'error');
-      // Odświeżamy rezerwacje, żeby zaktualizować zajęte sloty
-      const latestRides = await fetchBookedRides();
-      setBookedRides(latestRides);
-      return false;
-    }
-
-    // Dodanie do lokalnego stanu jazdy (lekcja 2h)
-    const timeRange = formatRideTimeRange(booking.time);
-
-    const newDrive: Drive = {
-      id: result.ride?.id || Date.now(),
-      date: booking.date,
-      timeRange,
-      instructor: booking.instructorName,
-      duration: 120, // 2 godziny
-      status: 'upcoming',
-    };
-
-    const newTermin: Termin = {
-      id: `ride-${Date.now()}`,
-      title: `${booking.rideType || 'Jazda szkoleniowa'} (${booking.instructorName})`,
-      date: booking.date,
-      time: timeRange,
-      type: 'ride',
-    };
-
-    setDrives((prev) => [newDrive, ...prev]);
-    setTerminy((prev) => [...prev, newTermin]);
-
-    if (result.ride) {
-      setBookedRides((prev) => [...prev, result.ride!]);
-    }
-
-    addToast(`Jazda zarezerwowana pomyślnie u: ${booking.instructorName}!`, 'success');
-    return true;
   };
 
   const handleConfirmTermin = () => {
@@ -281,7 +250,6 @@ const App: React.FC = () => {
             school={MOCK_SCHOOL}
             terminy={terminy}
             drives={drives}
-            onReserve={() => setReserveOpen(true)}
             onAddTermin={() => setTerminOpen(true)}
             onNavigate={setActiveSection}
           />
@@ -302,7 +270,6 @@ const App: React.FC = () => {
           <SectionJazdy
             drives={drives}
             student={studentData}
-            onReserve={() => setReserveOpen(true)}
           />
         );
     }
@@ -343,16 +310,6 @@ const App: React.FC = () => {
         Dane prezentowane w panelu pochodzą ze szkoły jazdy, do której przypisany jest kursant —{' '}
         {studentData.schoolName}
       </footer>
-
-      {/* Modal Rezerwacji z instruktorem, grafikiem i limitami */}
-      <BookingModal
-        isOpen={reserveOpen}
-        onClose={() => setReserveOpen(false)}
-        instructors={instructors}
-        bookedRides={bookedRides}
-        studentId={currentUser.id}
-        onConfirm={handleBookingConfirm}
-      />
 
       {/* Modal: Dodaj termin */}
       <Modal

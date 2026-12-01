@@ -4,7 +4,6 @@ import type { Drive, Student } from '../types';
 interface Props {
   drives: Drive[];
   student?: Student;
-  onReserve?: () => void;
 }
 
 const MONTH_NAMES = [
@@ -44,7 +43,7 @@ function getDrivesForMonth(drives: Drive[], year: number, month: number): Map<nu
   return map;
 }
 
-const SectionJazdy: React.FC<Props> = ({ drives, student, onReserve }) => {
+const SectionJazdy: React.FC<Props> = ({ drives, student }) => {
   const today = new Date();
   const [calYear, setCalYear]   = useState(today.getFullYear());
   const [calMonth, setCalMonth] = useState(today.getMonth());
@@ -65,7 +64,7 @@ const SectionJazdy: React.FC<Props> = ({ drives, student, onReserve }) => {
   const upcomingDrives  = drives.filter(d => d.status === 'upcoming')
                                .sort((a, b) => a.date.localeCompare(b.date));
 
-  const completedHours = completedDrives.reduce((acc, d) => acc + (d.duration || 120) / 60, 0);
+  const completedHours = completedDrives.reduce((acc, d) => acc + d.duration / 60, 0);
   const totalHours = student?.hoursTotal || 30;
   const remainingHours = Math.max(0, totalHours - completedHours);
 
@@ -75,19 +74,8 @@ const SectionJazdy: React.FC<Props> = ({ drives, student, onReserve }) => {
         <div>
           <h1>Moje Jazdy</h1>
           <p className="start-subtitle" style={{ marginTop: 2 }}>
-            Zarządzaj swoimi jazdami szkoleniowymi i rezerwuj nowe terminy
+            Zaplanowane przez instruktora jazdy szkoleniowe i ich historia
           </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          {onReserve && (
-            <button className="btn-primary" onClick={onReserve}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="15" height="15" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              Zarezerwuj nową jazdę
-            </button>
-          )}
         </div>
       </div>
 
@@ -199,17 +187,6 @@ const SectionJazdy: React.FC<Props> = ({ drives, student, onReserve }) => {
             <span className="legend-dot dot-upcoming" /><span>Planowana</span>
           </div>
 
-          {onReserve && (
-            <button className="btn-primary btn-full" style={{ marginTop: 16 }} onClick={onReserve}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="14" height="14" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-              Zarezerwuj termin jazdy
-            </button>
-          )}
         </div>
 
         {/* ─── Lists ────────────────────────────────────── */}

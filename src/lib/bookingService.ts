@@ -18,6 +18,20 @@ export interface StudentProfile {
   kategoria?: string | null;
   pkk?: string | null;
   user_id?: string | null;
+  id_instruktora?: number | null;
+}
+
+export async function fetchStudents(instructorId: number): Promise<StudentProfile[]> {
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from('kursanci')
+    .select('id, imie, nazwisko, telefon, email, kategoria, id_instruktora')
+    .eq('id_instruktora', instructorId)
+    .order('nazwisko', { ascending: true });
+
+  if (error) throw error;
+  return data || [];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -61,6 +75,7 @@ export interface RideReservation {
   id_instruktora: number;
   id_kursanta?: number | null;
   data: string; // ISO date string e.g. "2026-11-06T10:00:00"
+  godzina_do?: string | null;
   typ_jazdy?: string | null;
   uwagi?: string | null;
   kursant?: {
@@ -70,14 +85,7 @@ export interface RideReservation {
   };
 }
 
-export interface AvailableSlot {
-  time: string; // np. "10:00"
-  endTime?: string; // np. "12:00"
-  isAvailable: boolean;
-  reason?: 'booked' | 'outside_working_hours' | 'day_off' | 'past' | 'too_far';
-}
-
-export const LESSON_DURATION_HOURS = 2; // Każda lekcja jazdy trwa 2 godziny
+const LEGACY_RIDE_DURATION_MINUTES = 120;
 
 function toLocalDateKey(date: Date): string {
   const year = date.getFullYear();
@@ -104,23 +112,33 @@ export function isBookingDateAllowed(dateStr: string, now: Date = new Date()): b
   return dateStr > toLocalDateKey(now);
 }
 
-function timeToMinutes(time: string): number {
-  const [hours, minutes] = time.split(':').map(Number);
-  return hours * 60 + (minutes || 0);
+function timeToMinutes(time: string): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(time);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
 }
 
-export function addHours(timeStr: string, hours: number): string {
-  const [h, m] = (timeStr || '10:00').split(':').map(Number);
-  const endH = (h || 0) + hours;
-  return `${String(endH).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
+function addMinutesToTime(time: string, minutes: number): string {
+  const startMinutes = timeToMinutes(time);
+  if (startMinutes === null) return time;
+  const endMinutes = (startMinutes + minutes) % (24 * 60);
+  return `${String(Math.floor(endMinutes / 60)).padStart(2, '0')}:${String(endMinutes % 60).padStart(2, '0')}`;
 }
 
-export function formatRideTimeRange(startTime: string): string {
-  const [hStr, mStr] = (startTime || '10:00').split(':');
-  const startH = parseInt(hStr, 10) || 10;
-  const endH = String(startH + LESSON_DURATION_HOURS).padStart(2, '0');
-  const min = (mStr || '00').slice(0, 2);
-  return `${String(startH).padStart(2, '0')}:${min}–${endH}:${min}`;
+export function getRideDurationMinutes(startTime: string, endTime?: string | null): number {
+  const startMinutes = timeToMinutes(startTime);
+  const endMinutes = timeToMinutes(endTime || addMinutesToTime(startTime, LEGACY_RIDE_DURATION_MINUTES));
+  if (startMinutes === null || endMinutes === null) return LEGACY_RIDE_DURATION_MINUTES;
+  const duration = endMinutes > startMinutes
+    ? endMinutes - startMinutes
+    : endMinutes + 24 * 60 - startMinutes;
+  return duration || LEGACY_RIDE_DURATION_MINUTES;
+}
+
+export function formatRideTimeRange(startTime: string, endTime?: string | null): string {
+  const start = startTime.slice(0, 5);
+  const end = (endTime || addMinutesToTime(start, LEGACY_RIDE_DURATION_MINUTES)).slice(0, 5);
+  return `${start}–${end}`;
 }
 
 export function parseRideTimestamp(dataStr?: string | null): { dateStr: string; timeStr: string } {
@@ -283,6 +301,23 @@ export async function saveDispositionsForMonth(params: {
   const startDate = `${params.year}-${monthStr}-01`;
   const lastDay = new Date(params.year, params.month, 0).getDate();
   const endDate = `${params.year}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
+  const today = new Date();
+  const todayKey = toLocalDateKey(today);
+
+  if (endDate < todayKey) {
+    return {
+      success: false,
+      savedToDatabase: false,
+      error: 'Nie można zapisać dyspozycji za miniony miesiąc.',
+    };
+  }
+  if (params.days.some((day) => day.data < todayKey)) {
+    return {
+      success: false,
+      savedToDatabase: false,
+      error: 'Nie można zapisać dyspozycji dla minionych dni.',
+    };
+  }
 
   const rows: InstructorDisposition[] = params.days.map((d, idx) => ({
     id: Date.now() + idx,
@@ -295,19 +330,31 @@ export async function saveDispositionsForMonth(params: {
   }));
 
   // Zapisz lokalnie w pamięci przeglądarki (fallback offline)
-  localStorage.setItem(`disp_list_${params.instructorId}_${params.year}_${params.month}`, JSON.stringify(rows));
+  const localKey = `disp_list_${params.instructorId}_${params.year}_${params.month}`;
+  let existingLocalRows: InstructorDisposition[] = [];
+  try {
+    const storedRows: unknown = JSON.parse(localStorage.getItem(localKey) || '[]');
+    if (Array.isArray(storedRows)) {
+      existingLocalRows = storedRows;
+    }
+  } catch {
+    existingLocalRows = [];
+  }
+  const preservedPastRows = existingLocalRows.filter((item) => item.data < todayKey);
+  localStorage.setItem(localKey, JSON.stringify([...preservedPastRows, ...rows]));
 
   if (!supabase) {
     return { success: true, savedToDatabase: false, error: 'Brak konfiguracji klienta Supabase' };
   }
 
   try {
-    // 1. Usuń dotychczasowe wpisy z tego miesiąca dla instruktora
+    // Zachowaj minione dni i zastąp wyłącznie bieżące/przyszłe wpisy.
+    const replaceFromDate = startDate < todayKey ? todayKey : startDate;
     const { error: delError } = await supabase
       .from('dyspozycje_instruktorow')
       .delete()
       .eq('id_instruktora', params.instructorId)
-      .gte('data', startDate)
+      .gte('data', replaceFromDate)
       .lte('data', endDate);
 
     if (delError) {
@@ -436,7 +483,7 @@ export async function updateDispositionStatusByAdmin(
   }
 }
 
-// Pomocnicze funkcje dla BookingModal / kompatybilności
+// Pomocnicze funkcje kompatybilności
 export async function fetchWeeklySchedule(_instructorId: number): Promise<WeeklyScheduleDay[]> {
   return [];
 }
@@ -482,113 +529,59 @@ export async function fetchBookedRides(instructorId?: number): Promise<RideReser
   }
 }
 
-/**
- * Oblicza dostępne sloty.
- * Sprawdza w pierwszej kolejności zatwierdzoną dyspozycję (`status = 'zatwierdzona'`).
- */
-export function calculateAvailableSlots(
+export function isRideTimeAvailable(
   dateStr: string,
   instructorId: number,
+  startTime: string,
+  endTime: string,
   bookedRides: RideReservation[] = [],
-  _weeklySchedule: WeeklyScheduleDay[] = [],
-  _exceptions: AvailabilityException[] = [],
-  officialSchedules: InstructorDisposition[] = []
-): AvailableSlot[] {
-  if (!dateStr || !instructorId) return [];
-  if (!isBookingDateAllowed(dateStr)) return [];
+  officialSchedules: InstructorDisposition[] = [],
+  now: Date = new Date(),
+): boolean {
+  if (!instructorId || !isBookingDateAllowed(dateStr, now)) return false;
 
-  // 1. Sprawdzamy zatwierdzoną dyspozycję instruktora na dany dzień
-  const dayEntry = (officialSchedules || []).find(
+  const startMinutes = timeToMinutes(startTime);
+  const endMinutes = timeToMinutes(endTime);
+  if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) return false;
+
+  const dayEntry = officialSchedules.find(
     (e) => e.id_instruktora === instructorId && e.data === dateStr && e.status === 'zatwierdzona'
   );
+  if (!dayEntry) return false;
 
-  if (!dayEntry) return [];
-  const startMin = timeToMinutes(dayEntry.godzina_od);
-  const endMin = timeToMinutes(dayEntry.godzina_do);
-  if (startMin >= endMin) return [];
-
-  const safeBookedRides = Array.isArray(bookedRides) ? bookedRides : [];
-  const dayRides = safeBookedRides.filter((ride) => {
-    if (!ride || ride.id_instruktora !== instructorId) return false;
-    const parsed = parseRideTimestamp(ride.data);
-    return parsed.dateStr === dateStr;
-  });
-
-  const slots: AvailableSlot[] = [];
-
-  for (
-    let slotStartMin = startMin;
-    slotStartMin + LESSON_DURATION_HOURS * 60 <= endMin;
-    slotStartMin += LESSON_DURATION_HOURS * 60
+  const shiftStart = timeToMinutes(dayEntry.godzina_od);
+  const shiftEnd = timeToMinutes(dayEntry.godzina_do);
+  if (
+    shiftStart === null
+    || shiftEnd === null
+    || shiftEnd <= shiftStart
+    || startMinutes < shiftStart
+    || endMinutes > shiftEnd
   ) {
-    const slotEndMin = slotStartMin + LESSON_DURATION_HOURS * 60;
-    const slotStartTime = `${String(Math.floor(slotStartMin / 60)).padStart(2, '0')}:${String(slotStartMin % 60).padStart(2, '0')}`;
-    const slotEndTime = `${String(Math.floor(slotEndMin / 60)).padStart(2, '0')}:${String(slotEndMin % 60).padStart(2, '0')}`;
-    const slotDateTime = new Date(`${dateStr}T${slotStartTime}:00`);
-
-    if (slotDateTime <= new Date()) {
-      slots.push({
-        time: slotStartTime,
-        endTime: slotEndTime,
-        isAvailable: false,
-        reason: 'past',
-      });
-      continue;
-    }
-
-    const isBooked = dayRides.some((ride) => {
-      const parsed = parseRideTimestamp(ride.data);
-      const rideStartMin = timeToMinutes(parsed.timeStr);
-      const rideEndMin = rideStartMin + LESSON_DURATION_HOURS * 60;
-      return slotStartMin < rideEndMin && slotEndMin > rideStartMin;
-    });
-
-    if (isBooked) {
-      slots.push({
-        time: slotStartTime,
-        endTime: slotEndTime,
-        isAvailable: false,
-        reason: 'booked',
-      });
-      continue;
-    }
-
-    slots.push({
-      time: slotStartTime,
-      endTime: slotEndTime,
-      isAvailable: true,
-    });
+    return false;
   }
 
-  return slots;
-}
+  return !bookedRides.some((ride) => {
+    if (ride.id_instruktora !== instructorId) return false;
+    const parsed = parseRideTimestamp(ride.data);
+    if (parsed.dateStr !== dateStr) return false;
 
-export function countSlotsForDay(
-  dateStr: string,
-  instructorId: number,
-  bookedRides: RideReservation[] = [],
-  weeklySchedule: WeeklyScheduleDay[] = [],
-  exceptions: AvailabilityException[] = [],
-  officialSchedules: InstructorDisposition[] = []
-): { total: number; free: number } {
-  const slots = calculateAvailableSlots(
-    dateStr,
-    instructorId,
-    bookedRides,
-    weeklySchedule,
-    exceptions,
-    officialSchedules
-  );
-  return {
-    total: slots.length,
-    free: slots.filter((s) => s.isAvailable).length,
-  };
+    const rideStart = timeToMinutes(parsed.timeStr);
+    if (rideStart === null) return false;
+    let rideEnd = timeToMinutes(
+      ride.godzina_do || addMinutesToTime(parsed.timeStr, LEGACY_RIDE_DURATION_MINUTES),
+    );
+    if (rideEnd === null) return false;
+    if (rideEnd <= rideStart) rideEnd += 24 * 60;
+    return startMinutes < rideEnd && endMinutes > rideStart;
+  });
 }
 
 export async function bookRideInDatabase(params: {
   instructorId: number;
   dateStr: string;
-  timeStr: string;
+  startTime: string;
+  endTime: string;
   type?: string;
   notes?: string;
   studentId?: number | null;
@@ -596,39 +589,62 @@ export async function bookRideInDatabase(params: {
   if (!isBookingDateAllowed(params.dateStr)) {
     return { success: false, error: 'Można rezerwować wyłącznie przyszłe terminy.' };
   }
+  if (!params.studentId) {
+    return { success: false, error: 'Wybierz kursanta przypisanego do instruktora.' };
+  }
+  const startMinutes = timeToMinutes(params.startTime);
+  const endMinutes = timeToMinutes(params.endTime);
+  if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
+    return { success: false, error: 'Godzina zakończenia musi być późniejsza niż godzina rozpoczęcia.' };
+  }
+  if (!supabase) {
+    return {
+      success: false,
+      error: 'Brak połączenia z bazą. Jazdy nie zostały zapisane.',
+    };
+  }
+
+  try {
+    const { data: assignedStudent, error: assignmentError } = await supabase
+      .from('kursanci')
+      .select('id')
+      .eq('id', params.studentId)
+      .eq('id_instruktora', params.instructorId)
+      .maybeSingle();
+
+    if (assignmentError) {
+      return { success: false, error: assignmentError.message };
+    }
+    if (!assignedStudent) {
+      return {
+        success: false,
+        error: 'Możesz umówić jazdę tylko kursantowi przypisanemu do Ciebie.',
+      };
+    }
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Nie udało się sprawdzić przypisania kursanta.',
+    };
+  }
 
   const officialSchedules = await fetchOfficialSchedule(
     params.instructorId,
     params.dateStr,
     params.dateStr
   );
-  const availableSlots = calculateAvailableSlots(
+  if (!isRideTimeAvailable(
     params.dateStr,
     params.instructorId,
-    [],
-    [],
+    params.startTime,
+    params.endTime,
     [],
     officialSchedules
-  );
-  if (!availableSlots.some((slot) => slot.time === params.timeStr && slot.isAvailable)) {
-    return { success: false, error: 'Wybrany termin nie znajduje się w zatwierdzonym grafiku instruktora.' };
+  )) {
+    return { success: false, error: 'Wybrany przedział musi mieścić się w zatwierdzonym grafiku instruktora.' };
   }
 
-  const timestamp = `${params.dateStr}T${params.timeStr}:00`;
-
-  if (!supabase) {
-    return {
-      success: true,
-      ride: {
-        id: Date.now(),
-        id_instruktora: params.instructorId,
-        id_kursanta: params.studentId || 1,
-        data: timestamp,
-        typ_jazdy: params.type || 'Jazda szkoleniowa',
-        uwagi: params.notes,
-      },
-    };
-  }
+  const timestamp = `${params.dateStr}T${params.startTime}:00`;
 
   try {
     if (params.studentId) {
@@ -647,14 +663,14 @@ export async function bookRideInDatabase(params: {
       if ((studentRides || []).length > 0) {
         return {
           success: false,
-          error: 'Możesz zarezerwować tylko jedną jazdę w tym samym dniu.',
+          error: 'Kursant ma już zaplanowaną jazdę tego dnia.',
         };
       }
     }
 
     const { data: existingRides, error: ridesError } = await supabase
       .from('jazdy')
-      .select('id, data')
+      .select('id, data, godzina_do')
       .eq('id_instruktora', params.instructorId);
 
     if (ridesError) {
@@ -665,19 +681,19 @@ export async function bookRideInDatabase(params: {
       id: ride.id,
       id_instruktora: params.instructorId,
       data: ride.data,
+      godzina_do: ride.godzina_do,
     }));
-    const confirmedSlots = calculateAvailableSlots(
+    if (!isRideTimeAvailable(
       params.dateStr,
       params.instructorId,
+      params.startTime,
+      params.endTime,
       bookedRidesForInstructor,
-      [],
-      [],
       officialSchedules
-    );
-    if (!confirmedSlots.some((slot) => slot.time === params.timeStr && slot.isAvailable)) {
+    )) {
       return {
         success: false,
-        error: 'Ten termin (lub część 2-godzinnej lekcji) został już zarezerwowany przez innego kursanta.',
+        error: 'Wybrany przedział koliduje z inną jazdą instruktora.',
       };
     }
 
@@ -687,6 +703,7 @@ export async function bookRideInDatabase(params: {
         id_instruktora: params.instructorId,
         id_kursanta: params.studentId || null,
         data: timestamp,
+        godzina_do: params.endTime,
         typ_jazdy: params.type || 'Jazda szkoleniowa',
         uwagi: params.notes || null,
       })
@@ -703,5 +720,140 @@ export async function bookRideInDatabase(params: {
     return { success: true, ride: data };
   } catch (err: unknown) {
     return { success: false, error: err instanceof Error ? err.message : 'Błąd zapisu' };
+  }
+}
+
+export async function updateRideInDatabase(params: {
+  instructorId: number;
+  rideId: number;
+  studentId: number;
+  dateStr: string;
+  startTime: string;
+  endTime: string;
+}): Promise<{ success: boolean; error?: string; ride?: RideReservation }> {
+  if (!isBookingDateAllowed(params.dateStr)) {
+    return { success: false, error: 'Można ustawić jazdę wyłącznie na przyszły termin.' };
+  }
+  const startMinutes = timeToMinutes(params.startTime);
+  const endMinutes = timeToMinutes(params.endTime);
+  if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
+    return { success: false, error: 'Godzina zakończenia musi być późniejsza niż godzina rozpoczęcia.' };
+  }
+  if (!supabase) {
+    return { success: false, error: 'Brak połączenia z bazą. Zmiany nie zostały zapisane.' };
+  }
+
+  try {
+    const { data: assignedStudent, error: assignmentError } = await supabase
+      .from('kursanci')
+      .select('id')
+      .eq('id', params.studentId)
+      .eq('id_instruktora', params.instructorId)
+      .maybeSingle();
+
+    if (assignmentError) return { success: false, error: assignmentError.message };
+    if (!assignedStudent) {
+      return { success: false, error: 'Możesz przypisać jazdę tylko kursantowi przypisanemu do Ciebie.' };
+    }
+
+    const officialSchedules = await fetchOfficialSchedule(
+      params.instructorId,
+      params.dateStr,
+      params.dateStr,
+    );
+    if (!isRideTimeAvailable(
+      params.dateStr,
+      params.instructorId,
+      params.startTime,
+      params.endTime,
+      [],
+      officialSchedules,
+    )) {
+      return { success: false, error: 'Wybrany przedział musi mieścić się w zatwierdzonym grafiku instruktora.' };
+    }
+
+    const dayStart = `${params.dateStr}T00:00:00`;
+    const dayEnd = `${params.dateStr}T23:59:59`;
+    const { data: studentRides, error: studentRidesError } = await supabase
+      .from('jazdy')
+      .select('id')
+      .eq('id_kursanta', params.studentId)
+      .gte('data', dayStart)
+      .lte('data', dayEnd);
+
+    if (studentRidesError) return { success: false, error: studentRidesError.message };
+    if ((studentRides || []).some((ride) => ride.id !== params.rideId)) {
+      return { success: false, error: 'Kursant ma już zaplanowaną inną jazdę tego dnia.' };
+    }
+
+    const { data: existingRides, error: ridesError } = await supabase
+      .from('jazdy')
+      .select('id, data, godzina_do')
+      .eq('id_instruktora', params.instructorId);
+
+    if (ridesError) return { success: false, error: ridesError.message };
+
+    const bookedRides: RideReservation[] = (existingRides || [])
+      .filter((ride) => ride.id !== params.rideId)
+      .map((ride) => ({
+        id: ride.id,
+        id_instruktora: params.instructorId,
+        data: ride.data,
+        godzina_do: ride.godzina_do,
+      }));
+
+    if (!isRideTimeAvailable(
+      params.dateStr,
+      params.instructorId,
+      params.startTime,
+      params.endTime,
+      bookedRides,
+      officialSchedules,
+    )) {
+      return { success: false, error: 'Wybrany przedział koliduje z inną jazdą instruktora.' };
+    }
+
+    const { data, error } = await supabase
+      .from('jazdy')
+      .update({
+        id_kursanta: params.studentId,
+        data: `${params.dateStr}T${params.startTime}:00`,
+        godzina_do: params.endTime,
+      })
+      .eq('id', params.rideId)
+      .eq('id_instruktora', params.instructorId)
+      .select()
+      .maybeSingle();
+
+    if (error) return { success: false, error: error.message };
+    if (!data) return { success: false, error: 'Nie znaleziono jazdy do edycji.' };
+    return { success: true, ride: data };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : 'Nie udało się edytować jazdy.' };
+  }
+}
+
+export async function deleteRideInDatabase(params: {
+  instructorId: number;
+  rideId: number;
+}): Promise<{ success: boolean; error?: string }> {
+  if (!supabase) {
+    return { success: false, error: 'Brak połączenia z bazą. Jazda nie została usunięta.' };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('jazdy')
+      .delete()
+      .eq('id', params.rideId)
+      .eq('id_instruktora', params.instructorId)
+      .select('id')
+      .maybeSingle();
+
+    if (error) return { success: false, error: error.message };
+    if (!data) return { success: false, error: 'Nie znaleziono jazdy do usunięcia.' };
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : 'Nie udało się usunąć jazdy.' };
   }
 }

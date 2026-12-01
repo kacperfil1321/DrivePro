@@ -7,7 +7,6 @@ interface Props {
   school: School;
   terminy: Termin[];
   drives: Drive[];
-  onReserve: () => void;
   onAddTermin?: () => void;
   onNavigate: (section: import('../types').NavSection) => void;
 }
@@ -68,7 +67,7 @@ const MONTH_NAMES = [
   'Lipiec','Sierpień','Wrzesień','Październik','Listopad','Grudzień',
 ];
 
-const SectionStart: React.FC<Props> = ({ student, school, terminy, drives, onReserve, onAddTermin, onNavigate }) => {
+const SectionStart: React.FC<Props> = ({ student, school, terminy, drives, onAddTermin, onNavigate }) => {
   const today = new Date();
   const weekDays = getCurrentWeekDays(today, terminy);
 
@@ -77,7 +76,7 @@ const SectionStart: React.FC<Props> = ({ student, school, terminy, drives, onRes
 
   // Oblicz godziny z rzeczywistych jazd (completed)
   const completedDrives = drives.filter(d => d.status === 'completed');
-  const hoursCompleted = completedDrives.reduce((sum, d) => sum + (d.duration || 120) / 60, 0);
+  const hoursCompleted = completedDrives.reduce((sum, d) => sum + d.duration / 60, 0);
   const hoursTotal = student.hoursTotal;
   const hoursLeft = hoursTotal - hoursCompleted;
   const progressPercent = hoursTotal > 0 ? Math.round((hoursCompleted / hoursTotal) * 100) : 0;
@@ -229,18 +228,10 @@ const SectionStart: React.FC<Props> = ({ student, school, terminy, drives, onRes
                 <span className="cal-dot-today" /><span>Dziś</span>
                 <span className="cal-dot-ride" /><span>Termin jazdy</span>
               </div>
-              <span className="week-cal-hint">Kliknij poniżej, aby wybrać termin</span>
+              <span className="week-cal-hint">Termin jazdy ustala instruktor</span>
             </div>
 
-            <button className="btn-primary btn-full dash-bottom-action-btn" onClick={onReserve}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="13" height="13" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-              Zarezerwuj jazdę
-            </button>
+            <p className="dash-empty">Umówione jazdy pojawią się tutaj.</p>
           </div>
         </div>
 
@@ -286,7 +277,7 @@ const SectionStart: React.FC<Props> = ({ student, school, terminy, drives, onRes
                 <line x1="12" y1="5" x2="12" y2="19" />
                 <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
-              Dodaj termin
+              Zobacz moje jazdy
             </button>
           </div>
         </div>
@@ -333,7 +324,7 @@ const SectionStart: React.FC<Props> = ({ student, school, terminy, drives, onRes
 
             <button
               className="btn-outline btn-full dash-bottom-action-btn"
-              onClick={onAddTermin || onReserve}
+              onClick={onAddTermin}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="13" height="13" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19" />

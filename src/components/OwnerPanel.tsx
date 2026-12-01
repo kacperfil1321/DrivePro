@@ -8,6 +8,8 @@ import {
   updateDispositionStatusByAdmin,
   fetchBookedRides,
   parseRideTimestamp,
+  formatRideTimeRange,
+  getRideDurationMinutes,
   type Instructor,
   type InstructorDisposition,
   type RideReservation,
@@ -38,6 +40,7 @@ interface StudentRow {
   email: string;
   phone: string;
   category: string;
+  instructorId: number | null;
 }
 
 interface StudentDatabaseRecord {
@@ -48,6 +51,13 @@ interface StudentDatabaseRecord {
   telefon: string | null;
   kategoria: string | null;
   pkk: string | null;
+  id_instruktora: number | null;
+}
+
+interface StudentCourseMetrics {
+  completedHours: number;
+  plannedHours: number;
+  status: 'active' | 'completed';
 }
 
 interface Props {
@@ -107,6 +117,23 @@ function initials(firstName: string, lastName: string): string {
   return `${firstName[0] || ''}${lastName[0] || ''}`.toUpperCase();
 }
 
+function formatCourseHours(hours: number): string {
+  return new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2 }).format(hours);
+}
+
+function getErrorMessage(error: unknown): string | null {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'message' in error
+    && typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+  return null;
+}
+
 export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
   const [now] = useState(() => new Date());
   const [activeTab, setActiveTab] = useState<OwnerTab>('school');
@@ -130,6 +157,12 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
   const [newInstructorError, setNewInstructorError] = useState('');
   const [isSavingInstructor, setIsSavingInstructor] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
+  const [studentStatusFilter, setStudentStatusFilter] = useState<'all' | StudentCourseMetrics['status']>('all');
+  const [studentCategoryFilter, setStudentCategoryFilter] = useState('all');
+  const [studentInstructorFilter, setStudentInstructorFilter] = useState('all');
+  const [studentSortBy, setStudentSortBy] = useState<'name' | 'status' | 'category' | 'instructor' | 'hours'>('name');
+  const [studentSortDirection, setStudentSortDirection] = useState<'asc' | 'desc'>('asc');
+  const [studentAssignmentSaving, setStudentAssignmentSaving] = useState<Record<string, boolean>>({});
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [studentPkkValues, setStudentPkkValues] = useState<Record<string, string>>({});
   const [studentCategories, setStudentCategories] = useState<Record<string, string>>({});
@@ -185,7 +218,7 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
         while (hasMore) {
           const { data, error } = await supabase
             .from('kursanci')
-            .select('id, imie, nazwisko, email, telefon, kategoria, pkk')
+            .select('id, imie, nazwisko, email, telefon, kategoria, pkk, id_instruktora')
             .order('id', { ascending: true })
             .range(from, from + pageSize - 1);
 
@@ -211,15 +244,12 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
             email: record.email || '',
             phone: record.telefon || '',
             category: record.kategoria || '',
+            instructorId: record.id_instruktora ?? null,
           })));
         }
       } catch (error) {
         if (isActive) {
-          setStudentsError(
-            error instanceof Error
-              ? `Nie udało się pobrać kursantów: ${error.message}`
-              : 'Nie udało się pobrać kursantów z Supabase.',
-          );
+          setStudentsError(`Nie udało się pobrać kursantów: ${getErrorMessage(error) || 'Nieznany błąd Supabase.'}`);
         }
       } finally {
         if (isActive) setStudentsLoading(false);
@@ -400,9 +430,121 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
   const filteredInstructors = instructors.filter((instructor) =>
     `${instructor.imie} ${instructor.nazwisko}`.toLowerCase().includes(instructorSearch.toLowerCase()),
   );
-  const filteredStudents = students.filter((student) =>
-    `${student.firstName} ${student.lastName} ${student.email}`.toLowerCase().includes(studentSearch.toLowerCase()),
-  );
+  const studentCourseMetrics = useMemo(() => {
+    const metrics = new Map<string, StudentCourseMetrics>();
+    students.forEach((student) => {
+      const studentRides = rides.filter((ride) => ride.id_kursanta === Number(student.id));
+      let completedHours = 0;
+      let plannedHours = 0;
+
+      studentRides.forEach((ride) => {
+        const rideStart = new Date(ride.data);
+        if (Number.isNaN(rideStart.getTime())) return;
+
+        const parsed = parseRideTimestamp(ride.data);
+        const durationMinutes = getRideDurationMinutes(parsed.timeStr, ride.godzina_do);
+        const rideEnd = new Date(rideStart.getTime() + durationMinutes * 60_000);
+        if (rideEnd <= now) {
+          completedHours += durationMinutes / 60;
+        } else {
+          plannedHours += durationMinutes / 60;
+        }
+      });
+
+      metrics.set(student.id, {
+        completedHours,
+        plannedHours,
+        status: completedHours >= 30 ? 'completed' : 'active',
+      });
+    });
+    return metrics;
+  }, [students, rides, now]);
+
+  const filteredStudents = students
+    .filter((student) =>
+      `${student.firstName} ${student.lastName} ${student.email}`.toLowerCase().includes(studentSearch.toLowerCase()),
+    )
+    .filter((student) =>
+      studentStatusFilter === 'all' || studentCourseMetrics.get(student.id)?.status === studentStatusFilter,
+    )
+    .filter((student) =>
+      studentCategoryFilter === 'all'
+      || (studentCategories[student.id] || student.category || 'B') === studentCategoryFilter,
+    )
+    .filter((student) =>
+      studentInstructorFilter === 'all'
+      || (studentInstructorFilter === 'unassigned'
+        ? student.instructorId === null
+        : String(student.instructorId) === studentInstructorFilter),
+    )
+    .sort((left, right) => {
+      const leftMetrics = studentCourseMetrics.get(left.id);
+      const rightMetrics = studentCourseMetrics.get(right.id);
+      let comparison = 0;
+
+      switch (studentSortBy) {
+        case 'status':
+          comparison = (leftMetrics?.status || '').localeCompare(rightMetrics?.status || '');
+          break;
+        case 'category':
+          comparison = (studentCategories[left.id] || left.category || 'B')
+            .localeCompare(studentCategories[right.id] || right.category || 'B', 'pl');
+          break;
+        case 'instructor': {
+          const leftInstructor = instructors.find((item) => item.id === left.instructorId);
+          const rightInstructor = instructors.find((item) => item.id === right.instructorId);
+          comparison = `${leftInstructor?.imie || ''} ${leftInstructor?.nazwisko || ''}`
+            .localeCompare(`${rightInstructor?.imie || ''} ${rightInstructor?.nazwisko || ''}`, 'pl');
+          break;
+        }
+        case 'hours':
+          comparison = (leftMetrics?.completedHours || 0) - (rightMetrics?.completedHours || 0);
+          break;
+        default:
+          comparison = `${left.firstName} ${left.lastName}`
+            .localeCompare(`${right.firstName} ${right.lastName}`, 'pl');
+      }
+
+      return studentSortDirection === 'asc' ? comparison : -comparison;
+    });
+
+  const handleAssignInstructor = async (studentId: string, value: string) => {
+    const instructorId = value ? Number(value) : null;
+    if (instructorId !== null && !Number.isInteger(instructorId)) {
+      setStudentsError('Nieprawidłowy identyfikator instruktora.');
+      return;
+    }
+    if (!supabase) {
+      setStudentsError('Brak konfiguracji Supabase.');
+      return;
+    }
+
+    setStudentsError(null);
+    setStudentAssignmentSaving((current) => ({ ...current, [studentId]: true }));
+    try {
+      const { data, error } = await supabase
+        .from('kursanci')
+        .update({ id_instruktora: instructorId })
+        .eq('id', Number(studentId))
+        .select('id_instruktora')
+        .single();
+
+      if (error) throw error;
+      setStudents((current) => current.map((student) => (
+        student.id === studentId
+          ? { ...student, instructorId: data.id_instruktora }
+          : student
+      )));
+    } catch (error) {
+      setStudentsError(
+        error instanceof Error
+          ? `Nie udało się przypisać instruktora: ${error.message}`
+          : 'Nie udało się przypisać instruktora.',
+      );
+    } finally {
+      setStudentAssignmentSaving((current) => ({ ...current, [studentId]: false }));
+    }
+  };
 
   const handleAddInstructor = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -699,12 +841,61 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
           <button className="owner-primary-button" type="submit" disabled={isSigningInOwner}>{isSigningInOwner ? 'Logowanie…' : 'Zaloguj'}</button>
         </form>
       )}
+      <div className="owner-student-filters" aria-label="Filtry i sortowanie kursantów">
+        <label>
+          <span>Status kursu</span>
+          <select value={studentStatusFilter} onChange={(event) => setStudentStatusFilter(event.target.value as typeof studentStatusFilter)}>
+            <option value="all">Wszystkie statusy</option>
+            <option value="active">Aktywny</option>
+            <option value="completed">Kurs zakończony</option>
+          </select>
+        </label>
+        <label>
+          <span>Kategoria</span>
+          <select value={studentCategoryFilter} onChange={(event) => setStudentCategoryFilter(event.target.value)}>
+            <option value="all">Wszystkie kategorie</option>
+            {['A', 'A1', 'A2', 'B', 'B1', 'C', 'C1', 'D', 'T'].map((category) => (
+              <option value={category} key={category}>Kat. {category}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Instruktor</span>
+          <select value={studentInstructorFilter} onChange={(event) => setStudentInstructorFilter(event.target.value)}>
+            <option value="all">Wszyscy instruktorzy</option>
+            <option value="unassigned">Bez przypisania</option>
+            {instructors.map((instructor) => (
+              <option value={instructor.id} key={instructor.id}>
+                {instructor.imie} {instructor.nazwisko}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Sortuj według</span>
+          <select value={studentSortBy} onChange={(event) => setStudentSortBy(event.target.value as typeof studentSortBy)}>
+            <option value="name">Imię i nazwisko</option>
+            <option value="status">Status kursu</option>
+            <option value="category">Kategoria</option>
+            <option value="instructor">Instruktor</option>
+            <option value="hours">Odbytych godzin</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          className="owner-secondary-button"
+          aria-label={studentSortDirection === 'asc' ? 'Sortowanie rosnące' : 'Sortowanie malejące'}
+          onClick={() => setStudentSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc')}
+        >
+          {studentSortDirection === 'asc' ? 'Rosnąco ↑' : 'Malejąco ↓'}
+        </button>
+      </div>
       <div className="owner-table-wrap">
         <table className="owner-table owner-students-table">
-          <thead><tr><th>Numer kursanta</th><th>Kursant</th><th>Kontakt</th><th>Kategoria</th><th>Odbytych godzin</th><th>Status</th><th>Numer PKK</th></tr></thead>
+          <thead><tr><th>Numer kursanta</th><th>Kursant</th><th>Kontakt</th><th>Kategoria</th><th>Instruktor</th><th>Odbytych godzin</th><th>Status</th><th>Numer PKK</th></tr></thead>
           <tbody>
-            {studentsLoading && <tr><td className="owner-empty-cell" colSpan={7}>Pobieranie kursantów z Supabase…</td></tr>}
-            {!studentsLoading && studentsRequireLogin && <tr><td className="owner-empty-cell" colSpan={7}>Zaloguj się, aby wczytać dane kursantów.</td></tr>}
+            {studentsLoading && <tr><td className="owner-empty-cell" colSpan={8}>Pobieranie kursantów z Supabase…</td></tr>}
+            {!studentsLoading && studentsRequireLogin && <tr><td className="owner-empty-cell" colSpan={8}>Zaloguj się, aby wczytać dane kursantów.</td></tr>}
             {!studentsLoading && filteredStudents.map((student) => (
               <tr key={student.id}>
                 <td><strong className="owner-student-number">#{student.id}</strong></td>
@@ -732,51 +923,40 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
                   </select>
                 </td>
                 <td>
-                  {(() => {
-                    const nowTime = new Date();
-                    const studentRides = rides.filter((ride) =>
-                      ride.id_kursanta === Number(student.id),
-                    );
-                    const completedCount = studentRides.filter((ride) => {
-                      const rideDate = new Date(ride.data);
-                      return !Number.isNaN(rideDate.getTime()) && rideDate < nowTime;
-                    }).length;
-                    const plannedCount = studentRides.filter((ride) => {
-                      const rideDate = new Date(ride.data);
-                      return !Number.isNaN(rideDate.getTime()) && rideDate >= nowTime;
-                    }).length;
-                    const completedHours = completedCount * 2;
-                    return (
-                      <div className="owner-student-hours-cell">
-                        <div>
-                          <strong className="owner-student-hours">{completedHours}</strong>
-                          <span className="owner-hours-unit">godz.</span>
-                        </div>
-                        {plannedCount > 0 && (
-                          <span className="owner-planned-hours">
-                            + {plannedCount * 2} godz. zaplanowanych
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })()}
+                  <select
+                    className="owner-table-select"
+                    aria-label={`Instruktor kursanta ${student.firstName} ${student.lastName}`}
+                    value={student.instructorId ?? ''}
+                    disabled={studentsLoading || studentAssignmentSaving[student.id] || instructors.length === 0}
+                    onChange={(event) => void handleAssignInstructor(student.id, event.target.value)}
+                  >
+                    <option value="">Bez przypisania</option>
+                    {instructors.map((instructor) => (
+                      <option value={instructor.id} key={instructor.id}>
+                        {instructor.imie} {instructor.nazwisko}
+                      </option>
+                    ))}
+                  </select>
+                  {studentAssignmentSaving[student.id] && <small>Zapisywanie…</small>}
                 </td>
                 <td>
-                  {(() => {
-                    const nowTime = new Date();
-                    const completedCount = rides.filter((ride) =>
-                      ride.id_kursanta === Number(student.id)
-                      && new Date(ride.data) < nowTime,
-                    ).length;
-                    const completedHours = completedCount * 2;
-                    const status = completedHours >= 30 ? 'Ukończył kurs' : 'Aktywny';
-                    return (
-                      <span className={`owner-status-pill ${completedHours >= 30 ? 'owner-status-done' : 'owner-status-active'}`}>
-                        <span />
-                        {status}
+                  <div className="owner-student-hours-cell">
+                    <div>
+                      <strong className="owner-student-hours">{formatCourseHours(studentCourseMetrics.get(student.id)?.completedHours || 0)}</strong>
+                      <span className="owner-hours-unit">godz.</span>
+                    </div>
+                    {(studentCourseMetrics.get(student.id)?.plannedHours || 0) > 0 && (
+                      <span className="owner-planned-hours">
+                        + {formatCourseHours(studentCourseMetrics.get(student.id)?.plannedHours || 0)} godz. zaplanowanych
                       </span>
-                    );
-                  })()}
+                    )}
+                  </div>
+                </td>
+                <td>
+                  <span className={`owner-status-pill ${studentCourseMetrics.get(student.id)?.status === 'completed' ? 'owner-status-done' : 'owner-status-active'}`}>
+                    <span />
+                    {studentCourseMetrics.get(student.id)?.status === 'completed' ? 'Kurs zakończony' : 'Aktywny'}
+                  </span>
                 </td>
                 <td>
                   {editingPkkStudentId === student.id ? (
@@ -811,7 +991,7 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
               </tr>
             ))}
             {!studentsLoading && !studentsError && !studentsRequireLogin && filteredStudents.length === 0 && (
-              <tr><td className="owner-empty-cell" colSpan={5}>
+              <tr><td className="owner-empty-cell" colSpan={8}>
                 {students.length === 0
                   ? 'Brak kursantów dostępnych dla tej sesji. Sprawdź politykę RLS.'
                   : 'Nie znaleziono kursanta.'}
@@ -1082,7 +1262,6 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
                     const rideInstructor = instructors.find((item) => item.id === ride.id_instruktora);
                     const student = ride.kursant;
                     const date = new Date(`${parsed.dateStr}T12:00:00`);
-                    const endHour = String(parseInt(parsed.timeStr.slice(0, 2), 10) + 2).padStart(2, '0');
                     return (
                       <div className="owner-ride-row" key={ride.id}>
                         <div className="owner-ride-date">
@@ -1090,7 +1269,7 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
                           <span>{MONTHS[date.getMonth()].slice(0, 3)}</span>
                         </div>
                         <div className="owner-ride-main">
-                          <strong>{parsed.timeStr}–{endHour}:00</strong>
+                          <strong>{formatRideTimeRange(parsed.timeStr, ride.godzina_do)}</strong>
                           <small>{ride.typ_jazdy || 'Jazda szkoleniowa'}</small>
                         </div>
                         {rideSortMode === 'student' ? (

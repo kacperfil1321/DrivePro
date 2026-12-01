@@ -14,11 +14,12 @@ export interface UserSession {
 
 interface Props {
   onLogin: (session: UserSession) => void;
+  onOpenAdmin?: () => void;
 }
 
 type LoginRole = 'student' | 'instructor';
 
-const LoginScreen: React.FC<Props> = ({ onLogin }) => {
+const LoginScreen: React.FC<Props> = ({ onLogin, onOpenAdmin }) => {
   const [role, setRole] = useState<LoginRole>('student');
   const [isRegistering, setIsRegistering] = useState(false);
   const [email, setEmail] = useState('');
@@ -700,6 +701,11 @@ const LoginScreen: React.FC<Props> = ({ onLogin }) => {
           <p className="login-legal">
             DrivePro <span>·</span> {isInstructor ? 'Panel instruktora' : 'Panel kursanta'}
           </p>
+          {onOpenAdmin && (
+            <button className="admin-login-link" type="button" onClick={onOpenAdmin}>
+              Panel administratora
+            </button>
+          )}
         </div>
       </section>
     </main>
