@@ -49,5 +49,5 @@ export interface School {
   website: string;
   nip: string;
   openHours: string;
-  carModel?: string;
+  carModel: string;
 }

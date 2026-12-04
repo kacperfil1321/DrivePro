@@ -1,4 +1,4 @@
-import type { Student, Drive, Document, Termin, School } from './types';
+import type { Student, Drive, Document, Termin } from './types';
 
 export const MOCK_STUDENT: Student = {
   firstName: 'Jan',
@@ -11,19 +11,7 @@ export const MOCK_STUDENT: Student = {
   hoursCompleted: 0,
   hoursTotal: 30,
   courseProgress: 0,
-  schoolName: 'AUTO-SZKOLA "KIEROWCA" Sp. z o.o.',
-};
-
-export const MOCK_SCHOOL: School = {
-  name: 'AUTO-SZKOŁA "KIEROWCA" Sp. z o.o.',
-  address: 'ul. Stefana Batorego 12/4',
-  city: '00-215 Warszawa',
-  phone: '032-431 6872',
-  email: 'info@auto-start.pl',
-  website: 'www.autoszkola-kierowca.pl',
-  nip: '527-265-38-41',
-  openHours: 'Pn–Pt 8:00–18:00 · Sb 9:00–14:00',
-  carModel: 'Toyota Yaris',
+  schoolName: '',
 };
 
 export const MOCK_DRIVES: Drive[] = [];

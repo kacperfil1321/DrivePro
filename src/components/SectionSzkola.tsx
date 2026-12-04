@@ -41,7 +41,7 @@ const SectionSzkola: React.FC<Props> = ({ school, instructors }) => {
                 ['Strona internetowa', school.website],
                 ['NIP', school.nip],
                 ['Godziny otwarcia', school.openHours],
-                ['Pojazd szkoleniowy', `${school.carModel || 'Toyota Yaris'} (identyczny jak na egzaminie WORD)`],
+                ['Pojazd szkoleniowy', school.carModel || '—'],
               ].map(([label, value]) => (
                 <div className="owner-detail-row" key={label}>
                   <span>{label}</span>

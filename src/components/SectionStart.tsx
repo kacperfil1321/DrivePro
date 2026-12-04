@@ -339,7 +339,7 @@ const SectionStart: React.FC<Props> = ({
               </div>
               <div className="owner-detail-row">
                 <span>Pojazd</span>
-                <strong>{school.carModel || 'Toyota Yaris'}</strong>
+                <strong>{school.carModel || '—'}</strong>
               </div>
             </div>
 

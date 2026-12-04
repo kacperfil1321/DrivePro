@@ -2,6 +2,13 @@
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
+## Dane szkoły w Supabase
+
+Utwórz tabelę i dodaj początkowe dane, uruchamiając plik
+`supabase/migrations/20261204142000_create_szkola_table.sql` w SQL Editorze projektu Supabase.
+Tabela udostępnia odczyt zalogowanym użytkownikom, a zapis wyłącznie kontom z `app_metadata.role = 'admin'`.
+Po zalogowaniu administrator może edytować dane szkoły w zakładce „Szkoła jazdy”.
+
 Currently, two official plugins are available:
 
 - [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)

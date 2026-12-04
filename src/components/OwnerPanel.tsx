@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { MOCK_SCHOOL } from '../mockData';
 import {
   DEFAULT_INSTRUCTORS,
   fetchInstructors,
@@ -15,6 +14,7 @@ import {
   type RideReservation,
 } from '../lib/bookingService';
 import { supabase, supabaseUrl, supabasePublishableKey } from '../lib/supabase';
+import { fetchSchool, saveSchool } from '../lib/schoolService';
 import type { School } from '../types';
 
 type OwnerTab = 'school' | 'instructors' | 'students' | 'calendar' | 'rides';
@@ -93,6 +93,17 @@ const ADMIN_TABS: { id: OwnerTab; label: string; icon: React.ReactNode }[] = [
     icon: <><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /><path d="M8 14l2 2 4-4M8 18l2 2 4-4" /></>,
   },
 ];
+const EMPTY_SCHOOL: School = {
+  name: '',
+  address: '',
+  city: '',
+  phone: '',
+  email: '',
+  website: '',
+  nip: '',
+  openHours: '',
+  carModel: '',
+};
 
 const WEEKDAYS = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'Sb', 'Nd'];
 const MONTHS = [
@@ -143,9 +154,38 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
   useEffect(() => {
     document.title = 'DrivePro · Panel właściciela';
   }, []);
-  const [school, setSchool] = useState<School>(MOCK_SCHOOL);
+
+  const [school, setSchool] = useState<School>(EMPTY_SCHOOL);
+  const [schoolDraft, setSchoolDraft] = useState<School>(EMPTY_SCHOOL);
+  const [isLoadingSchool, setIsLoadingSchool] = useState(true);
+  const [isSavingSchool, setIsSavingSchool] = useState(false);
+  const [schoolError, setSchoolError] = useState<string | null>(null);
   const [isEditingSchool, setIsEditingSchool] = useState(false);
   const [schoolSaved, setSchoolSaved] = useState(false);
+
+  useEffect(() => {
+    let isActive = true;
+    fetchSchool()
+      .then((loadedSchool) => {
+        if (!isActive) return;
+        const nextSchool = loadedSchool || EMPTY_SCHOOL;
+        setSchool(nextSchool);
+        setSchoolDraft(nextSchool);
+      })
+      .catch((error: unknown) => {
+        if (!isActive) return;
+        setSchoolError(
+          error instanceof Error ? `Nie udało się pobrać danych szkoły: ${error.message}` : 'Nie udało się pobrać danych szkoły.',
+        );
+      })
+      .finally(() => {
+        if (isActive) setIsLoadingSchool(false);
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
   const [instructorSearch, setInstructorSearch] = useState('');
   const [isAddingInstructor, setIsAddingInstructor] = useState(false);
   const [newInstructorFirstName, setNewInstructorFirstName] = useState('');
@@ -712,11 +752,25 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
     return cells;
   }, [calendarMonth]);
 
-  const handleSchoolSave = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSchoolSave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setIsEditingSchool(false);
-    setSchoolSaved(true);
-    window.setTimeout(() => setSchoolSaved(false), 2800);
+    setIsSavingSchool(true);
+    setSchoolError(null);
+    setSchoolSaved(false);
+    try {
+      const savedSchool = await saveSchool(schoolDraft);
+      setSchool(savedSchool);
+      setSchoolDraft(savedSchool);
+      setIsEditingSchool(false);
+      setSchoolSaved(true);
+      window.setTimeout(() => setSchoolSaved(false), 2800);
+    } catch (error: unknown) {
+      setSchoolError(
+        `Nie udało się zapisać danych szkoły: ${getErrorMessage(error) || 'Nieznany błąd Supabase.'}`,
+      );
+    } finally {
+      setIsSavingSchool(false);
+    }
   };
 
   const renderSchoolTab = () => (
@@ -735,28 +789,33 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
             <h2>Dane szkoły jazdy</h2>
             <p>Informacje widoczne w panelach kursantów i instruktorów.</p>
           </div>
-          {!isEditingSchool && <button className="owner-secondary-button" type="button" onClick={() => setIsEditingSchool(true)}>Edytuj dane</button>}
+          {!isEditingSchool && <button className="owner-secondary-button" type="button" disabled={isLoadingSchool} onClick={() => { setSchoolDraft(school); setIsEditingSchool(true); }}>Edytuj dane</button>}
         </div>
+
+        {schoolError && <p className="owner-data-error" role="alert">{schoolError}</p>}
 
         {isEditingSchool ? (
           <form className="owner-school-form" onSubmit={handleSchoolSave}>
-            <label>Nazwa szkoły<input value={school.name} onChange={(event) => setSchool({ ...school, name: event.target.value })} required /></label>
+            <label>Nazwa szkoły<input value={schoolDraft.name} onChange={(event) => setSchoolDraft({ ...schoolDraft, name: event.target.value })} required /></label>
             <div className="owner-form-row">
-              <label>Adres<input value={school.address} onChange={(event) => setSchool({ ...school, address: event.target.value })} required /></label>
-              <label>Miasto i kod<input value={school.city} onChange={(event) => setSchool({ ...school, city: event.target.value })} required /></label>
+              <label>Adres<input value={schoolDraft.address} onChange={(event) => setSchoolDraft({ ...schoolDraft, address: event.target.value })} required /></label>
+              <label>Miasto i kod<input value={schoolDraft.city} onChange={(event) => setSchoolDraft({ ...schoolDraft, city: event.target.value })} required /></label>
             </div>
             <div className="owner-form-row">
-              <label>Telefon<input value={school.phone} onChange={(event) => setSchool({ ...school, phone: event.target.value })} required /></label>
-              <label>E-mail<input type="email" value={school.email} onChange={(event) => setSchool({ ...school, email: event.target.value })} required /></label>
+              <label>Telefon<input value={schoolDraft.phone} onChange={(event) => setSchoolDraft({ ...schoolDraft, phone: event.target.value })} required /></label>
+              <label>E-mail<input type="email" value={schoolDraft.email} onChange={(event) => setSchoolDraft({ ...schoolDraft, email: event.target.value })} required /></label>
             </div>
             <div className="owner-form-row">
-              <label>Strona internetowa<input value={school.website} onChange={(event) => setSchool({ ...school, website: event.target.value })} /></label>
-              <label>NIP<input value={school.nip} onChange={(event) => setSchool({ ...school, nip: event.target.value })} /></label>
+              <label>Strona internetowa<input value={schoolDraft.website} onChange={(event) => setSchoolDraft({ ...schoolDraft, website: event.target.value })} /></label>
+              <label>NIP<input value={schoolDraft.nip} onChange={(event) => setSchoolDraft({ ...schoolDraft, nip: event.target.value })} /></label>
             </div>
-            <label>Godziny otwarcia<input value={school.openHours} onChange={(event) => setSchool({ ...school, openHours: event.target.value })} /></label>
+            <div className="owner-form-row">
+              <label>Godziny otwarcia<input value={schoolDraft.openHours} onChange={(event) => setSchoolDraft({ ...schoolDraft, openHours: event.target.value })} /></label>
+              <label>Pojazd szkoleniowy<input value={schoolDraft.carModel} onChange={(event) => setSchoolDraft({ ...schoolDraft, carModel: event.target.value })} /></label>
+            </div>
             <div className="owner-form-actions">
-              <button className="owner-secondary-button" type="button" onClick={() => { setSchool(MOCK_SCHOOL); setIsEditingSchool(false); }}>Anuluj</button>
-              <button className="owner-primary-button" type="submit">Zapisz zmiany</button>
+              <button className="owner-secondary-button" type="button" disabled={isSavingSchool} onClick={() => { setSchoolDraft(school); setSchoolError(null); setIsEditingSchool(false); }}>Anuluj</button>
+              <button className="owner-primary-button" type="submit" disabled={isSavingSchool}>{isSavingSchool ? 'Zapisywanie…' : 'Zapisz zmiany'}</button>
             </div>
           </form>
         ) : (
@@ -772,7 +831,8 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
             ].map(([label, value]) => (
               <div className="owner-detail-row" key={label}><span>{label}</span><strong>{value}</strong></div>
             ))}
-            {schoolSaved && <p className="owner-inline-success" role="status">Zmiany zapisano w podglądzie. Połączenie z bazą dodamy w kolejnym etapie.</p>}
+            {isLoadingSchool && <p className="owner-inline-success" role="status">Pobieranie danych z Supabase…</p>}
+            {schoolSaved && <p className="owner-inline-success" role="status">Dane szkoły zapisano w Supabase.</p>}
           </div>
         )}
       </section>

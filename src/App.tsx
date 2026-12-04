@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import type { NavSection, Termin, Drive, Student } from './types';
-import { MOCK_STUDENT, MOCK_SCHOOL, MOCK_DOCUMENTS } from './mockData';
+import type { NavSection, Termin, Drive, Student, School } from './types';
+import { MOCK_STUDENT, MOCK_DOCUMENTS } from './mockData';
 
 import Topbar from './components/Topbar';
 import Sidebar from './components/Sidebar';
@@ -17,6 +17,7 @@ import AdminLoginScreen from './components/AdminLoginScreen';
 import { InstructorPanel } from './components/InstructorPanel';
 import { OwnerPanel } from './components/OwnerPanel';
 import { supabase } from './lib/supabase';
+import { fetchSchool } from './lib/schoolService';
 import {
   fetchInstructors,
   fetchBookedRides,
@@ -58,6 +59,9 @@ const App: React.FC = () => {
     return 'start';
   });
   const [instructors, setInstructors] = useState<Instructor[]>([]);
+  const [school, setSchool] = useState<School | null>(null);
+  const [schoolLoadedForUserId, setSchoolLoadedForUserId] = useState<string | null>(null);
+  const [schoolError, setSchoolError] = useState<string | null>(null);
   const [drives, setDrives] = useState<Drive[]>([]);
   const [terminy, setTerminy] = useState<Termin[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -160,6 +164,38 @@ const App: React.FC = () => {
       subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (currentUser?.role !== 'student') return;
+
+    let isActive = true;
+
+    fetchSchool()
+      .then((loadedSchool) => {
+        if (!isActive) return;
+        if (!loadedSchool) {
+          setSchoolError('Nie znaleziono danych szkoły. Uruchom migrację Supabase i spróbuj ponownie.');
+          setSchool(null);
+          return;
+        }
+        setSchoolError(null);
+        setSchool(loadedSchool);
+      })
+      .catch((error: unknown) => {
+        if (!isActive) return;
+        setSchool(null);
+        setSchoolError(
+          error instanceof Error ? `Nie udało się pobrać danych szkoły: ${error.message}` : 'Nie udało się pobrać danych szkoły.',
+        );
+      })
+      .finally(() => {
+        if (isActive) setSchoolLoadedForUserId(String(currentUser.id));
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [currentUser]);
 
   // ── Dynamiczny tytuł strony zależny od roli/panelu ─────────────────────────
   useEffect(() => {
@@ -342,6 +378,18 @@ const App: React.FC = () => {
     );
   }
 
+  const isLoadingSchool = schoolLoadedForUserId !== String(currentUser.id);
+  if (isLoadingSchool || !school) {
+    return (
+      <main className="login-page">
+        <div className="session-loading-card" role={schoolError ? 'alert' : 'status'} aria-live="polite">
+          <strong>{isLoadingSchool ? 'Pobieranie danych szkoły…' : 'Brak danych szkoły'}</strong>
+          <span>{isLoadingSchool ? 'Poczekaj chwilę.' : schoolError || 'Poczekaj chwilę.'}</span>
+        </div>
+      </main>
+    );
+  }
+
   // Zalogowano jako Kursant -> student profile obliczany dynamicznie z faktycznych jazd
   const completedDrives = drives.filter((d) => d.status === 'completed');
   const dynamicHoursCompleted = completedDrives.reduce((acc, d) => acc + d.duration / 60, 0);
@@ -367,6 +415,7 @@ const App: React.FC = () => {
 
   const studentData: Student = {
     ...baseStudent,
+    schoolName: school.name,
     hoursCompleted: dynamicHoursCompleted,
     hoursTotal: totalCourseHours,
     courseProgress: dynamicProgress,
@@ -441,7 +490,7 @@ const App: React.FC = () => {
         return (
           <SectionStart
             student={studentData}
-            school={MOCK_SCHOOL}
+            school={school}
             terminy={terminy}
             drives={drives}
             documents={MOCK_DOCUMENTS}
@@ -457,7 +506,7 @@ const App: React.FC = () => {
           />
         );
       case 'szkola':
-        return <SectionSzkola school={MOCK_SCHOOL} instructors={instructors} />;
+        return <SectionSzkola school={school} instructors={instructors} />;
       case 'info':
         return <SectionInfo />;
       case 'jazdy':
