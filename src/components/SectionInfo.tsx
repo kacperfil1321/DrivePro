@@ -1,52 +1,124 @@
-import React from 'react';
+import React, { useState } from 'react';
 
-const INFO_TILES = [
+interface InfoTile {
+  key: string;
+  iconColor: 'blue' | 'orange' | 'cyan' | 'violet';
+  title: string;
+  summary: string;
+  details: string[];
+  icon: React.ReactNode;
+}
+
+const INFO_TILES: InfoTile[] = [
   {
     key: 'regulamin',
-    color: 'info-tile-blue',
-    emoji: '📋',
+    iconColor: 'blue',
     title: 'Regulamin kursu',
-    body: 'Zapoznaj się z regulaminem szkoły jazdy oraz warunkami uczestnictwa w kursie kategorii B.',
+    summary: 'Zasady uczestnictwa w szkoleniu, bezpieczeństwo i obowiązki kursanta podczas jazd.',
+    details: [
+      'Na każdą jazdę zabierz ważny dokument tożsamości (dowód osobisty lub paszport).',
+      'Kursant powinien zgłosić się w wyznaczonym miejscu minimum 5 minut przed rozpoczęciem lekcji.',
+      'W samochodzie obowiązuje zakaz używania telefonu oraz całkowity zakaz spożywania posiłków.',
+    ],
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="16" y1="13" x2="8" y2="13" />
+        <line x1="16" y1="17" x2="8" y2="17" />
+      </svg>
+    ),
   },
   {
     key: 'odwolania',
-    color: 'info-tile-indigo',
-    emoji: '⚠️',
+    iconColor: 'orange',
     title: 'Odwoływanie jazd',
-    body: 'Jazdę możesz odwołać najpóźniej 24 godziny przed planowanym terminem bez ponoszenia kosztów.',
+    summary: 'Jazdę można bezpłatnie przełożyć najpóźniej 24 godziny przed umówionym terminem.',
+    details: [
+      'Odwołanie lub zmiana terminu następuje po bezpośrednim kontakcie z instruktorem lub biurem szkoły.',
+      'Nieobecność bez uprzedzenia w wymaganym czasie 24h może wiązać się z zaliczeniem lekcji jako wykorzystanej.',
+      'W sytuacjach losowych skontaktuj się telefonicznie z biurem szkoły tak szybko, jak to możliwe.',
+    ],
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
+    ),
   },
   {
     key: 'egzamin',
-    color: 'info-tile-cyan',
-    emoji: '🎓',
+    iconColor: 'cyan',
     title: 'Wymogi egzaminacyjne',
-    body: 'Aby przystąpić do egzaminu państwowego potrzebujesz min. 30h jazdy i pozytywnego egzaminu wewnętrznego.',
+    summary: 'Warunki dopuszczenia do egzaminu wewnętrznego oraz zapisu w WORD.',
+    details: [
+      'Ukończenie minimum 30 godzin szkolenia praktycznego kategorii B.',
+      'Pozytywne zaliczenie egzaminu wewnętrznego teoretycznego oraz praktycznego w ośrodku.',
+      'Posiadanie ważnego numeru PKK i kompletu zweryfikowanych dokumentów w teczce kursanta.',
+    ],
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+        <path d="M6 12v5c3 3 9 3 12 0v-5" />
+      </svg>
+    ),
   },
   {
     key: 'platnosci',
-    color: 'info-tile-teal',
-    emoji: '💳',
-    title: 'Płatności',
-    body: 'Wszystkie płatności realizowane są z góry. Możliwa jest płatność ratalna – zapytaj w sekretariacie.',
+    iconColor: 'violet',
+    title: 'Płatności i raty',
+    summary: 'Wszystkie płatności za kurs realizowane są z góry lub w wygodnych ratach 0%.',
+    details: [
+      'Opłaty można uregulować przelewem na konto szkoły lub bezpośrednio w biurze ośrodka.',
+      'Przy płatności ratalnej kolejne jazdy są odblokowywane zgodnie z harmonogramem wpłat.',
+      'Dodatkowe jazdy doszkalające rozliczane są według aktualnego cennika szkoły.',
+    ],
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="5" width="20" height="14" rx="2" />
+        <line x1="2" y1="10" x2="22" y2="10" />
+      </svg>
+    ),
   },
 ];
 
 const SectionInfo: React.FC = () => {
-  return (
-    <section id="section-info">
-      <div className="section-header">
-        <h1>Ważne Informacje</h1>
-      </div>
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
-      <div className="info-cards-grid">
-        {INFO_TILES.map((tile) => (
-          <div className={`card info-tile ${tile.color}`} key={tile.key}>
-            <div className="info-tile-icon">{tile.emoji}</div>
-            <h3>{tile.title}</h3>
-            <p>{tile.body}</p>
-            <button className="btn-outline-small">Czytaj więcej</button>
-          </div>
-        ))}
+  return (
+    <section id="section-info" className="student-section-stack">
+      <div className="student-info-grid">
+        {INFO_TILES.map((tile) => {
+          const isOpen = expandedKey === tile.key;
+          return (
+            <article className="owner-card student-info-card" key={tile.key}>
+              <div className="student-info-head">
+                <span className={`owner-stat-icon ${tile.iconColor}`}>{tile.icon}</span>
+                <div>
+                  <h3>{tile.title}</h3>
+                  <p>{tile.summary}</p>
+                </div>
+              </div>
+
+              {isOpen && (
+                <ul className="student-info-details">
+                  {tile.details.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
+
+              <button
+                type="button"
+                className="owner-secondary-button student-info-toggle"
+                onClick={() => setExpandedKey(isOpen ? null : tile.key)}
+              >
+                {isOpen ? 'Zwiń szczegóły' : 'Czytaj więcej'}
+              </button>
+            </article>
+          );
+        })}
       </div>
     </section>
   );

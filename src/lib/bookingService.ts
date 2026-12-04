@@ -24,14 +24,24 @@ export interface StudentProfile {
 export async function fetchStudents(instructorId: number): Promise<StudentProfile[]> {
   if (!supabase) return [];
 
-  const { data, error } = await supabase
-    .from('kursanci')
-    .select('id, imie, nazwisko, telefon, email, kategoria, id_instruktora')
-    .eq('id_instruktora', instructorId)
-    .order('nazwisko', { ascending: true });
+  const [{ data, error }, { data: instructorUserRows }] = await Promise.all([
+    supabase
+      .from('kursanci')
+      .select('id, imie, nazwisko, telefon, email, kategoria, id_instruktora, user_id')
+      .eq('id_instruktora', instructorId)
+      .order('nazwisko', { ascending: true }),
+    supabase
+      .from('instruktorzy')
+      .select('user_id'),
+  ]);
 
   if (error) throw error;
-  return data || [];
+  const instructorUserIds = new Set(
+    (instructorUserRows || [])
+      .map((row) => row.user_id)
+      .filter((uid): uid is string => Boolean(uid)),
+  );
+  return (data || []).filter((student) => !student.user_id || !instructorUserIds.has(student.user_id));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

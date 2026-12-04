@@ -41,6 +41,7 @@ interface StudentRow {
   phone: string;
   category: string;
   instructorId: number | null;
+  userId: string | null;
 }
 
 interface StudentDatabaseRecord {
@@ -52,6 +53,7 @@ interface StudentDatabaseRecord {
   kategoria: string | null;
   pkk: string | null;
   id_instruktora: number | null;
+  user_id?: string | null;
 }
 
 interface StudentCourseMetrics {
@@ -218,7 +220,7 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
         while (hasMore) {
           const { data, error } = await supabase
             .from('kursanci')
-            .select('id, imie, nazwisko, email, telefon, kategoria, pkk, id_instruktora')
+            .select('id, imie, nazwisko, email, telefon, kategoria, pkk, id_instruktora, user_id')
             .order('id', { ascending: true })
             .range(from, from + pageSize - 1);
 
@@ -230,14 +232,27 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
           from += pageSize;
         }
 
+        const { data: instructorUserRows } = await supabase
+          .from('instruktorzy')
+          .select('user_id');
+        const instructorUserIds = new Set(
+          (instructorUserRows || [])
+            .map((row) => row.user_id)
+            .filter((uid): uid is string => Boolean(uid)),
+        );
+
+        const filteredRecords = records.filter(
+          (record) => !record.user_id || !instructorUserIds.has(record.user_id),
+        );
+
         if (isActive) {
           setStudentPkkValues(
-            records.reduce<Record<string, string>>((values, record) => {
+            filteredRecords.reduce<Record<string, string>>((values, record) => {
               if (record.pkk) values[String(record.id)] = record.pkk;
               return values;
             }, {}),
           );
-          setStudents(records.map((record) => ({
+          setStudents(filteredRecords.map((record) => ({
             id: String(record.id),
             firstName: record.imie || '',
             lastName: record.nazwisko || '',
@@ -245,6 +260,7 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
             phone: record.telefon || '',
             category: record.kategoria || '',
             instructorId: record.id_instruktora ?? null,
+            userId: record.user_id ?? null,
           })));
         }
       } catch (error) {
@@ -624,6 +640,17 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
         setNewInstructorError(`Konto utworzono, ale nie udało się zapisać profilu: ${insertError.message}`);
         return;
       }
+
+      // Jeśli trigger Supabase na auth.users automatycznie dodał wpis do `kursanci`, usuń go
+      const { error: cleanupError } = await supabase
+        .from('kursanci')
+        .delete()
+        .eq('user_id', authData.user.id);
+      if (cleanupError) {
+        console.warn('Nie udało się automatycznie usunąć duplikatu z tabeli kursanci:', cleanupError.message);
+      }
+      setStudents((current) => current.filter((student) => student.userId !== authData.user!.id));
+
       setInstructors((current) => [...current, newInstructor].sort((a, b) =>
         `${a.nazwisko} ${a.imie}`.localeCompare(`${b.nazwisko} ${b.imie}`, 'pl'),
       ));

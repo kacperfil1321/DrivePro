@@ -7,7 +7,7 @@ interface Props {
   onLogout: () => void;
 }
 
-const Topbar: React.FC<Props> = ({ student, courseProgress, onLogout }) => {
+const Topbar: React.FC<Props> = ({ student, courseProgress, onNavigateDane, onLogout }) => {
   return (
     <header className="owner-topbar student-topbar">
       <div className="owner-brand">
@@ -24,7 +24,7 @@ const Topbar: React.FC<Props> = ({ student, courseProgress, onLogout }) => {
 
         {/* Postęp kursu */}
         <div className="owner-topbar-progress-divider" />
-        <div className="owner-topbar-progress">
+        <div className="owner-topbar-progress" title={`Ukończono ${courseProgress}% kursu`}>
           <div className="owner-topbar-progress-header">
             <span className="owner-topbar-progress-title">Postęp kursu</span>
             <span className="owner-topbar-progress-val">{courseProgress}%</span>
@@ -39,7 +39,12 @@ const Topbar: React.FC<Props> = ({ student, courseProgress, onLogout }) => {
       </div>
 
       <div className="owner-topbar-actions">
-        <div className="owner-profile">
+        <button
+          type="button"
+          className="owner-profile student-profile-btn"
+          onClick={onNavigateDane}
+          title="Zobacz moje dane osobowe"
+        >
           <span className="owner-profile-avatar">
             {student.firstName[0] || 'K'}{student.lastName[0] || 'K'}
           </span>
@@ -47,7 +52,7 @@ const Topbar: React.FC<Props> = ({ student, courseProgress, onLogout }) => {
             <strong>{student.firstName} {student.lastName}</strong>
             <small>Kursant · kat. {student.category}</small>
           </span>
-        </div>
+        </button>
 
         <button
           type="button"

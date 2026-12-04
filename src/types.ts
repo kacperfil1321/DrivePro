@@ -1,6 +1,6 @@
 // Shared TypeScript types for the Driving School Student Panel
 
-export type NavSection = 'start' | 'dokumenty' | 'jazdy' | 'szkola' | 'info';
+export type NavSection = 'start' | 'jazdy' | 'dokumenty' | 'szkola' | 'info' | 'dane';
 
 export interface Termin {
   id: string;
@@ -37,6 +37,7 @@ export interface Student {
   hoursTotal: number;
   courseProgress: number; // percentage
   schoolName: string;
+  pkk?: string;
 }
 
 export interface School {

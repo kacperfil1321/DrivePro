@@ -9,6 +9,7 @@ import SectionDokumenty from './components/SectionDokumenty';
 import SectionSzkola from './components/SectionSzkola';
 import SectionInfo from './components/SectionInfo';
 import SectionJazdy from './components/SectionJazdy';
+import SectionDane from './components/SectionDane';
 import Modal from './components/Modal';
 import Toast, { type ToastMessage } from './components/Toast';
 import LoginScreen, { type UserSession } from './components/LoginScreen';
@@ -31,20 +32,142 @@ function uid() {
   return Math.random().toString(36).slice(2, 9);
 }
 
+const STUDENT_SECTION_STORAGE_KEY = 'drivepro_student_section';
+
 // ─── App ───────────────────────────────────────────────────────────────────
 const App: React.FC = () => {
+  const [today] = useState(() => new Date());
   const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
   const [adminPanelRequested, setAdminPanelRequested] = useState(
     () => import.meta.env.DEV && new URLSearchParams(window.location.search).has('owner-preview'),
   );
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
-  const [activeSection, setActiveSection] = useState<NavSection>('start');
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => Boolean(supabase));
+  const [activeSection, setActiveSection] = useState<NavSection>(() => {
+    const saved = sessionStorage.getItem(STUDENT_SECTION_STORAGE_KEY);
+    if (
+      saved === 'start' ||
+      saved === 'jazdy' ||
+      saved === 'dokumenty' ||
+      saved === 'szkola' ||
+      saved === 'info' ||
+      saved === 'dane'
+    ) {
+      return saved;
+    }
+    return 'start';
+  });
+  const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [drives, setDrives] = useState<Drive[]>([]);
   const [terminy, setTerminy] = useState<Termin[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  // ── Zapis aktywnej zakładki kursanta w sessionStorage ───────────────────
+  useEffect(() => {
+    sessionStorage.setItem(STUDENT_SECTION_STORAGE_KEY, activeSection);
+  }, [activeSection]);
+
+  // ── Przywracanie zalogowanej sesji Supabase po odświeżeniu strony ─────────
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+    let isMounted = true;
+
+    const restoreSession = async () => {
+      try {
+        const { data: { session }, error } = await client.auth.getSession();
+        if (!isMounted) return;
+
+        if (error || !session?.user) {
+          setCurrentUser(null);
+          setIsAdminAuthenticated(false);
+          return;
+        }
+
+        const user = session.user;
+
+        // 1. Panel właściciela / administratora
+        if (user.app_metadata?.role === 'admin') {
+          setCurrentUser(null);
+          setAdminPanelRequested(true);
+          setIsAdminAuthenticated(true);
+          return;
+        }
+
+        // 2. Instruktor lub Kursant
+        const [{ data: insData }, { data: studentData }] = await Promise.all([
+          client
+            .from('instruktorzy')
+            .select('*')
+            .eq('user_id', user.id)
+            .maybeSingle(),
+          client
+            .from('kursanci')
+            .select('*')
+            .eq('user_id', user.id)
+            .maybeSingle(),
+        ]);
+
+        if (!isMounted) return;
+
+        if (insData) {
+          setCurrentUser({
+            role: 'instructor',
+            id: insData.id,
+            name: `${insData.imie} ${insData.nazwisko}`,
+            email: user.email || undefined,
+            phone: insData.telefon || undefined,
+            instructor: insData,
+          });
+          setIsAdminAuthenticated(false);
+          setAdminPanelRequested(false);
+          return;
+        }
+
+        if (studentData) {
+          setCurrentUser({
+            role: 'student',
+            id: studentData.id,
+            name: `${studentData.imie} ${studentData.nazwisko}`,
+            email: studentData.email || user.email || undefined,
+            phone: studentData.telefon || undefined,
+            student: studentData,
+          });
+          setIsAdminAuthenticated(false);
+          setAdminPanelRequested(false);
+        }
+      } catch (err) {
+        console.error('Błąd przywracania sesji:', err);
+      } finally {
+        if (isMounted) {
+          setIsRestoringSession(false);
+        }
+      }
+    };
+
+    void restoreSession();
+
+    const { data: { subscription } } = client.auth.onAuthStateChange((event) => {
+      if (!isMounted) return;
+      if (event === 'SIGNED_OUT') {
+        setCurrentUser(null);
+        setIsAdminAuthenticated(false);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
   // ── Dynamiczny tytuł strony zależny od roli/panelu ─────────────────────────
   useEffect(() => {
+    if (isRestoringSession) {
+      document.title = 'DrivePro · Ładowanie...';
+      return;
+    }
+
     if (!currentUser) {
       if (adminPanelRequested) {
         document.title = 'DrivePro · Panel właściciela';
@@ -60,7 +183,7 @@ const App: React.FC = () => {
     }
 
     document.title = 'DrivePro · Panel kursanta';
-  }, [currentUser, adminPanelRequested]);
+  }, [currentUser, adminPanelRequested, isRestoringSession]);
 
   // Pobieranie danych z Supabase przy zmianie użytkownika / starcie
   useEffect(() => {
@@ -69,6 +192,8 @@ const App: React.FC = () => {
         fetchInstructors(),
         fetchBookedRides(), // wszystkie rezerwacje (do weryfikacji zajętych slotów w kalendarzu rezerwacji)
       ]);
+
+      setInstructors(insData);
 
       // Dla zalogowanego kursanta pokazujemy tylko JEGO jazdy
       const studentId = currentUser?.role === 'student' ? currentUser.id : undefined;
@@ -133,26 +258,49 @@ const App: React.FC = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const handleLogout = useCallback(async () => {
+    if (supabase) {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        console.error('Błąd wylogowania:', error);
+        addToast('Nie udało się wylogować z sesji.', 'error');
+        return;
+      }
+    }
+    sessionStorage.removeItem(STUDENT_SECTION_STORAGE_KEY);
+    setActiveSection('start');
+    setCurrentUser(null);
+    setIsAdminAuthenticated(false);
+    setAdminPanelRequested(false);
+  }, [addToast]);
+
+  if (isRestoringSession) {
+    return (
+      <main className="login-page">
+        <div className="session-loading-card" role="status" aria-live="polite">
+          <div className="owner-brand-icon">
+            <svg viewBox="0 0 36 36" fill="none">
+              <circle cx="18" cy="18" r="15.5" stroke="currentColor" strokeWidth="2.5" />
+              <circle cx="18" cy="18" r="4.5" stroke="currentColor" strokeWidth="2.5" />
+              <path d="M18 2.5v11m-11.5 13 8-6m14.5 6-8-6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+            </svg>
+          </div>
+          <div>
+            <strong>DrivePro</strong>
+            <span>Przywracanie sesji…</span>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   // Jeśli brak zalogowanego użytkownika -> ekran logowania
   if (!currentUser) {
     if (adminPanelRequested) {
       if (isAdminAuthenticated) {
         return (
           <>
-            <OwnerPanel
-              onExit={async () => {
-                if (supabase) {
-                  const { error } = await supabase.auth.signOut();
-                  if (error) {
-                    console.error('Błąd wylogowania administratora:', error);
-                    addToast('Nie udało się wylogować administratora.', 'error');
-                    return;
-                  }
-                }
-                setIsAdminAuthenticated(false);
-                setAdminPanelRequested(false);
-              }}
-            />
+            <OwnerPanel onExit={handleLogout} />
             <Toast toasts={toasts} onRemove={removeToast} />
           </>
         );
@@ -186,7 +334,7 @@ const App: React.FC = () => {
       <>
         <InstructorPanel
           instructor={activeInstructor}
-          onLogout={() => setCurrentUser(null)}
+          onLogout={handleLogout}
           onNotify={addToast}
         />
         <Toast toasts={toasts} onRemove={removeToast} />
@@ -208,6 +356,7 @@ const App: React.FC = () => {
         email: currentUser.student.email || currentUser.email || MOCK_STUDENT.email,
         phone: currentUser.student.telefon || MOCK_STUDENT.phone,
         category: currentUser.student.kategoria || MOCK_STUDENT.category,
+        pkk: currentUser.student.pkk || undefined,
       }
     : {
         ...MOCK_STUDENT,
@@ -222,6 +371,51 @@ const App: React.FC = () => {
     hoursTotal: totalCourseHours,
     courseProgress: dynamicProgress,
   };
+
+  const upcomingDrivesCount = drives.filter((d) => d.status === 'upcoming').length;
+  const pendingDocsCount = MOCK_DOCUMENTS.filter((d) => d.status !== 'verified').length;
+  const customTerminyCount = terminy.filter((t) => t.type !== 'ride').length;
+
+  const sectionMeta: Record<NavSection, { breadcrumb: string; title: string; subtitle?: string }> = {
+    start: {
+      breadcrumb: 'PULPIT GŁÓWNY',
+      title: `Cześć, ${studentData.firstName}!`,
+      subtitle: `Masz ukończone ${studentData.hoursCompleted} z ${studentData.hoursTotal} godz. jazdy — do minimum egzaminacyjnego pozostało ${Math.max(0, studentData.hoursTotal - studentData.hoursCompleted)} godz.`,
+    },
+    jazdy: {
+      breadcrumb: 'MOJE JAZDY',
+      title: 'Moje jazdy',
+      subtitle: 'Kalendarz zaplanowanych lekcji, nadchodzące terminy i historia odbytych jazd.',
+    },
+    dokumenty: {
+      breadcrumb: 'MOJE DOKUMENTY',
+      title: 'Moje dokumenty',
+      subtitle: 'Status wymaganych dokumentów i zaświadczeń do kursu.',
+    },
+    szkola: {
+      breadcrumb: 'SZKOŁA JAZDY',
+      title: 'Szkoła jazdy',
+      subtitle: 'Dane kontaktowe ośrodka, pojazd egzaminacyjny i zespół instruktorów.',
+    },
+    info: {
+      breadcrumb: 'WAŻNE INFORMACJE',
+      title: 'Ważne informacje',
+      subtitle: 'Regulamin kursu, zasady odwoływania jazd, płatności i wymagania egzaminacyjne.',
+    },
+    dane: {
+      breadcrumb: 'MOJE DANE',
+      title: 'Moje dane',
+      subtitle: 'Dane osobowe przypisane do profilu kursanta oraz statystyki kursu.',
+    },
+  };
+
+  const currentSectionMeta = sectionMeta[activeSection];
+  const todayFormatted = today.toLocaleDateString('pl-PL', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
 
   const handleConfirmTermin = () => {
     if (!terminName || !terminDate || !terminHour) return;
@@ -250,6 +444,7 @@ const App: React.FC = () => {
             school={MOCK_SCHOOL}
             terminy={terminy}
             drives={drives}
+            documents={MOCK_DOCUMENTS}
             onAddTermin={() => setTerminOpen(true)}
             onNavigate={setActiveSection}
           />
@@ -262,7 +457,7 @@ const App: React.FC = () => {
           />
         );
       case 'szkola':
-        return <SectionSzkola />;
+        return <SectionSzkola school={MOCK_SCHOOL} instructors={instructors} />;
       case 'info':
         return <SectionInfo />;
       case 'jazdy':
@@ -272,44 +467,66 @@ const App: React.FC = () => {
             student={studentData}
           />
         );
+      case 'dane':
+        return (
+          <SectionDane
+            student={studentData}
+            documents={MOCK_DOCUMENTS}
+            upcomingCount={upcomingDrivesCount}
+            examsCount={customTerminyCount}
+          />
+        );
     }
   };
 
   return (
-    <div className="app-shell">
+    <div className="owner-app-shell student-app-shell">
       {/* Topbar */}
       <Topbar
         student={studentData}
         courseProgress={studentData.courseProgress}
-        onNavigateDane={() => addToast('Sekcja danych osobowych – wkrótce dostępna', 'info')}
-        onLogout={() => setCurrentUser(null)}
+        onNavigateDane={() => setActiveSection('dane')}
+        onLogout={handleLogout}
       />
 
-      {/* Layout */}
-      <div className="layout">
-        <Sidebar active={activeSection} onSelect={setActiveSection} />
-        <main className="content">{renderSection()}</main>
-      </div>
+      {/* Layout: boczny pasek w stylu zakładek instruktora/admina + główna treść */}
+      <div className="student-layout">
+        <Sidebar
+          active={activeSection}
+          onSelect={setActiveSection}
+          upcomingRidesCount={upcomingDrivesCount}
+          pendingDocsCount={pendingDocsCount}
+          hoursCompleted={studentData.hoursCompleted}
+          hoursTotal={studentData.hoursTotal}
+          category={studentData.category}
+        />
 
-      {/* Footer */}
-      <footer className="bottom-bar">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          width="14"
-          height="14"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="12" cy="12" r="10" />
-          <line x1="12" y1="16" x2="12" y2="12" />
-          <line x1="12" y1="8" x2="12.01" y2="8" />
-        </svg>
-        Dane prezentowane w panelu pochodzą ze szkoły jazdy, do której przypisany jest kursant —{' '}
-        {studentData.schoolName}
-      </footer>
+        <main className="student-main">
+          <div className="student-main-inner">
+            <div className="owner-page-heading student-page-heading">
+              <div>
+                <span className="owner-breadcrumb">
+                  PANEL KURSANTA <b>/</b> {currentSectionMeta.breadcrumb}
+                </span>
+                <h1>{currentSectionMeta.title}</h1>
+                {currentSectionMeta.subtitle && (
+                  <p className="student-page-subtitle">{currentSectionMeta.subtitle}</p>
+                )}
+              </div>
+              <span className="owner-current-date">{todayFormatted}</span>
+            </div>
+
+            {renderSection()}
+
+            <footer className="owner-footer">
+              <span>DrivePro</span>
+              <i />
+              <span>Panel kursanta · {studentData.schoolName}</span>
+              <span className="owner-footer-date">{todayFormatted}</span>
+            </footer>
+          </div>
+        </main>
+      </div>
 
       {/* Modal: Dodaj termin */}
       <Modal
