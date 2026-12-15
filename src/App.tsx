@@ -17,6 +17,7 @@ import AdminLoginScreen from './components/AdminLoginScreen';
 import { InstructorPanel } from './components/InstructorPanel';
 import { OwnerPanel } from './components/OwnerPanel';
 import { supabase } from './lib/supabase';
+import NotificationCenter from './components/NotificationCenter';
 import { fetchSchool } from './lib/schoolService';
 import {
   fetchInstructors,
@@ -31,6 +32,30 @@ import {
 // ─── Helpers ───────────────────────────────────────────────────────────────
 function uid() {
   return Math.random().toString(36).slice(2, 9);
+}
+
+function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
+  let timeoutId: number | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(
+      () => reject(new Error(`Operacja przekroczyła limit czasu (${milliseconds} ms).`)),
+      milliseconds,
+    );
+  });
+
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+  });
+}
+
+function clearStaleSupabaseAuthStorage() {
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith('sb-') && key.endsWith('-auth-token')) {
+      localStorage.removeItem(key);
+      index -= 1;
+    }
+  }
 }
 
 const STUDENT_SECTION_STORAGE_KEY = 'drivepro_student_section';
@@ -79,10 +104,18 @@ const App: React.FC = () => {
 
     const restoreSession = async () => {
       try {
-        const { data: { session }, error } = await client.auth.getSession();
+        let sessionResult: Awaited<ReturnType<typeof client.auth.getSession>>;
+        try {
+          sessionResult = await withTimeout(client.auth.getSession(), 6000);
+        } catch (error) {
+          clearStaleSupabaseAuthStorage();
+          throw error;
+        }
+        const { data: { session }, error } = sessionResult;
         if (!isMounted) return;
 
         if (error || !session?.user) {
+          if (error) clearStaleSupabaseAuthStorage();
           setCurrentUser(null);
           setIsAdminAuthenticated(false);
           return;
@@ -530,6 +563,7 @@ const App: React.FC = () => {
 
   return (
     <div className="owner-app-shell student-app-shell">
+      <NotificationCenter />
       {/* Topbar */}
       <Topbar
         student={studentData}

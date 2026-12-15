@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { createNotification } from './notificationService';
 
 export interface Instructor {
   id: number;
@@ -27,7 +28,7 @@ export async function fetchStudents(instructorId: number): Promise<StudentProfil
   const [{ data, error }, { data: instructorUserRows }] = await Promise.all([
     supabase
       .from('kursanci')
-      .select('id, imie, nazwisko, telefon, email, kategoria, id_instruktora, user_id')
+      .select('id, imie, nazwisko, telefon, email, kategoria, pkk, id_instruktora, user_id')
       .eq('id_instruktora', instructorId)
       .order('nazwisko', { ascending: true }),
     supabase
@@ -486,6 +487,26 @@ export async function updateDispositionStatusByAdmin(
       .eq('data', dateStr);
 
     if (error) throw error;
+
+    const { data: instructor } = await supabase
+      .from('instruktorzy')
+      .select('user_id')
+      .eq('id', instructorId)
+      .maybeSingle();
+    if (instructor?.user_id) {
+      await createNotification({
+        recipientUserId: instructor.user_id,
+        recipientRole: 'instructor',
+        type: newStatus === 'zatwierdzona' ? 'disposition_approved' : 'disposition_rejected',
+        title: newStatus === 'zatwierdzona'
+          ? 'Dyspozycja została zaakceptowana'
+          : 'Dyspozycja została odrzucona',
+        message: newStatus === 'zatwierdzona'
+          ? `Administrator zaakceptował grafik na dzień ${dateStr}.`
+          : `Administrator odrzucił dyspozycję na dzień ${dateStr}.`,
+        referenceId: `${instructorId}-${dateStr}`,
+      });
+    }
     return true;
   } catch (err) {
     console.warn('Błąd updateDispositionStatusByAdmin:', err);
@@ -727,6 +748,24 @@ export async function bookRideInDatabase(params: {
       return { success: false, error: error.message };
     }
 
+    if (params.studentId) {
+      const { data: student } = await supabase
+        .from('kursanci')
+        .select('user_id')
+        .eq('id', params.studentId)
+        .maybeSingle();
+      if (student?.user_id) {
+        await createNotification({
+          recipientUserId: student.user_id,
+          recipientRole: 'student',
+          type: 'ride_assigned',
+          title: 'Nowa jazda została przypisana',
+          message: `Masz zaplanowaną jazdę: ${params.dateStr}, ${params.startTime}–${params.endTime}.`,
+          referenceId: data.id,
+        });
+      }
+    }
+
     return { success: true, ride: data };
   } catch (err: unknown) {
     return { success: false, error: err instanceof Error ? err.message : 'Błąd zapisu' };
@@ -837,6 +876,22 @@ export async function updateRideInDatabase(params: {
 
     if (error) return { success: false, error: error.message };
     if (!data) return { success: false, error: 'Nie znaleziono jazdy do edycji.' };
+
+    const { data: student } = await supabase
+      .from('kursanci')
+      .select('user_id')
+      .eq('id', params.studentId)
+      .maybeSingle();
+    if (student?.user_id) {
+      await createNotification({
+        recipientUserId: student.user_id,
+        recipientRole: 'student',
+        type: 'ride_updated',
+        title: 'Termin jazdy został zmieniony',
+        message: `Nowy termin: ${params.dateStr}, ${params.startTime}–${params.endTime}.`,
+        referenceId: params.rideId,
+      });
+    }
     return { success: true, ride: data };
   } catch (err: unknown) {
     return { success: false, error: err instanceof Error ? err.message : 'Nie udało się edytować jazdy.' };
@@ -852,6 +907,23 @@ export async function deleteRideInDatabase(params: {
   }
 
   try {
+    const { data: rideBeforeDelete } = await supabase
+      .from('jazdy')
+      .select('id, id_kursanta, data')
+      .eq('id', params.rideId)
+      .eq('id_instruktora', params.instructorId)
+      .maybeSingle();
+
+    let studentUserId: string | null = null;
+    if (rideBeforeDelete?.id_kursanta) {
+      const { data: student } = await supabase
+        .from('kursanci')
+        .select('user_id')
+        .eq('id', rideBeforeDelete.id_kursanta)
+        .maybeSingle();
+      studentUserId = student?.user_id || null;
+    }
+
     const { data, error } = await supabase
       .from('jazdy')
       .delete()
@@ -862,6 +934,19 @@ export async function deleteRideInDatabase(params: {
 
     if (error) return { success: false, error: error.message };
     if (!data) return { success: false, error: 'Nie znaleziono jazdy do usunięcia.' };
+
+    if (studentUserId) {
+      await createNotification({
+        recipientUserId: studentUserId,
+        recipientRole: 'student',
+        type: 'ride_cancelled',
+        title: 'Jazda została odwołana',
+        message: rideBeforeDelete?.data
+          ? `Odwołano wcześniej zaplanowaną jazdę (${rideBeforeDelete.data.slice(0, 16).replace('T', ' ')}).`
+          : 'Odwołano wcześniej zaplanowaną jazdę.',
+        referenceId: params.rideId,
+      });
+    }
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: err instanceof Error ? err.message : 'Nie udało się usunąć jazdy.' };

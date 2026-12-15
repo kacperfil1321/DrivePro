@@ -16,8 +16,10 @@ import {
   fetchOfficialSchedule,
   formatRideTimeRange,
   parseRideTimestamp,
+  getRideDurationMinutes,
 } from '../lib/bookingService';
 import Modal from './Modal';
+import NotificationCenter from './NotificationCenter';
 
 interface Props {
   instructor: Instructor;
@@ -367,7 +369,7 @@ function isRideUpcoming(ride: RideReservation, now: Date): boolean {
 }
 
 export const InstructorPanel: React.FC<Props> = ({ instructor, onLogout, onNotify }) => {
-  const [activeTab, setActiveTab] = useState<'dyspozycja' | 'grafik'>('grafik');
+  const [activeTab, setActiveTab] = useState<'dyspozycja' | 'grafik' | 'kursanci'>('grafik');
 
   useEffect(() => {
     document.title = 'DrivePro · Panel instruktora';
@@ -399,6 +401,8 @@ export const InstructorPanel: React.FC<Props> = ({ instructor, onLogout, onNotif
   const [rides, setRides] = useState<RideReservation[]>([]);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [isLoadingStudents, setIsLoadingStudents] = useState(false);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentCategory, setStudentCategory] = useState('all');
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleStudentId, setScheduleStudentId] = useState('');
@@ -477,6 +481,40 @@ export const InstructorPanel: React.FC<Props> = ({ instructor, onLogout, onNotif
       setIsLoadingStudents(false);
     }
   }, [instructor.id, onNotify]);
+
+  useEffect(() => {
+    if (activeTab === 'kursanci') void loadStudents();
+  }, [activeTab, loadStudents]);
+
+  const filteredStudents = useMemo(() => {
+    const search = studentSearch.toLocaleLowerCase('pl');
+    return students
+      .filter((student) => studentCategory === 'all' || student.kategoria === studentCategory)
+      .filter((student) =>
+        `${student.imie} ${student.nazwisko} ${student.email || ''} ${student.telefon || ''} ${student.pkk || ''}`
+          .toLocaleLowerCase('pl')
+          .includes(search),
+      )
+      .sort((left, right) => `${left.nazwisko} ${left.imie}`.localeCompare(
+        `${right.nazwisko} ${right.imie}`,
+        'pl',
+      ));
+  }, [students, studentSearch, studentCategory]);
+
+  const getStudentRideSummary = useCallback((studentId: number) => {
+    const studentRides = rides.filter((ride) => ride.id_kursanta === studentId);
+    const completedRides = studentRides.filter((ride) => isRideUpcoming(ride, today) === false);
+    const completedMinutes = completedRides.reduce((total, ride) => {
+      const parsed = parseRideTimestamp(ride.data);
+      return total + getRideDurationMinutes(parsed.timeStr, ride.godzina_do);
+    }, 0);
+    const upcomingCount = studentRides.filter((ride) => isRideUpcoming(ride, today)).length;
+    return {
+      completedHours: completedMinutes / 60,
+      completedCount: completedRides.length,
+      upcomingCount,
+    };
+  }, [rides, today]);
 
   // Ogólny status miesiąca: jeśli choć 1 oczekuje -> 'oczekuje', jeśli wszystkie zatwierdzone -> 'zatwierdzona'
   const overallMonthStatus: DispositionStatus = useMemo(() => {
@@ -897,6 +935,7 @@ export const InstructorPanel: React.FC<Props> = ({ instructor, onLogout, onNotif
 
   return (
     <div className="owner-app-shell">
+      <NotificationCenter />
       {/* Topbar instruktora – wzorowany na panelu admina */}
       <header className="owner-topbar">
         <div className="owner-brand">
@@ -943,6 +982,21 @@ export const InstructorPanel: React.FC<Props> = ({ instructor, onLogout, onNotif
 
         <button
           type="button"
+          className={`owner-tab${activeTab === 'kursanci' ? ' active' : ''}`}
+          onClick={() => setActiveTab('kursanci')}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          <span>Moi kursanci</span>
+          {students.length > 0 && <span className="owner-tab-badge">{students.length}</span>}
+        </button>
+
+        <button
+          type="button"
           className={`owner-tab${activeTab === 'dyspozycja' ? ' active' : ''}`}
           onClick={() => setActiveTab('dyspozycja')}
         >
@@ -966,10 +1020,12 @@ export const InstructorPanel: React.FC<Props> = ({ instructor, onLogout, onNotif
           <div>
             <span className="owner-breadcrumb">
               PANEL INSTRUKTORA <b>/</b>{' '}
+              {activeTab === 'kursanci' && 'MOI KURSANCI'}
               {activeTab === 'dyspozycja' && 'MOJA DYSPOZYCJA'}
               {activeTab === 'grafik' && 'GRAFIK PRACY'}
             </span>
             <h1>
+              {activeTab === 'kursanci' && 'Moi kursanci'}
               {activeTab === 'dyspozycja' && 'Moja dyspozycja'}
               {activeTab === 'grafik' && 'Grafik pracy'}
             </h1>
@@ -988,6 +1044,110 @@ export const InstructorPanel: React.FC<Props> = ({ instructor, onLogout, onNotif
             </button>
           )}
         </div>
+
+        {/* ─── ZAKŁADKA: MOI KURSANCI ──────────────────────────────── */}
+        {activeTab === 'kursanci' && (
+          <section className="card instructor-card instructor-students-card">
+            <div className="instructor-students-header">
+              <div>
+                <h2 className="card-title">Moi kursanci</h2>
+                <p className="card-subtitle">Wszyscy kursanci przypisani do Twojego konta.</p>
+              </div>
+              <button
+                type="button"
+                className="owner-secondary-button"
+                onClick={() => void loadStudents()}
+                disabled={isLoadingStudents}
+              >
+                {isLoadingStudents ? 'Odświeżanie…' : 'Odśwież'}
+              </button>
+            </div>
+
+            <div className="owner-student-filters" aria-label="Filtry kursantów">
+              <label className="instructor-student-search">
+                <span>Szukaj</span>
+                <input
+                  type="search"
+                  value={studentSearch}
+                  onChange={(event) => setStudentSearch(event.target.value)}
+                  placeholder="Imię, nazwisko, e-mail, telefon lub PKK"
+                />
+              </label>
+              <label>
+                <span>Kategoria</span>
+                <select value={studentCategory} onChange={(event) => setStudentCategory(event.target.value)}>
+                  <option value="all">Wszystkie kategorie</option>
+                  {['A', 'A1', 'A2', 'B', 'B1', 'C', 'C1', 'D', 'T'].map((category) => (
+                    <option value={category} key={category}>Kat. {category}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="owner-table-wrap">
+              <table className="owner-table owner-students-table instructor-students-table">
+                <thead>
+                  <tr>
+                    <th>Numer kursanta</th>
+                    <th>Kursant</th>
+                    <th>Kontakt</th>
+                    <th>Kategoria</th>
+                    <th>Numer PKK</th>
+                    <th>Odbytych godzin</th>
+                    <th>Jazdy</th>
+                    <th>Status kursu</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {isLoadingStudents && (
+                    <tr><td className="owner-empty-cell" colSpan={8}>Pobieranie kursantów…</td></tr>
+                  )}
+                  {!isLoadingStudents && filteredStudents.map((student) => {
+                    const summary = getStudentRideSummary(student.id);
+                    const isCompleted = summary.completedHours >= 30;
+                    return (
+                      <tr key={student.id}>
+                        <td><strong className="owner-student-number">#{student.id}</strong></td>
+                        <td>
+                          <div className="owner-person-cell">
+                            <span className="owner-person-avatar owner-student-avatar">
+                              {`${student.imie[0] || ''}${student.nazwisko[0] || ''}`.toUpperCase()}
+                            </span>
+                            <strong>{student.imie} {student.nazwisko}</strong>
+                          </div>
+                        </td>
+                        <td>
+                          <span>{student.email || '—'}</span>
+                          <small>{student.telefon || '—'}</small>
+                        </td>
+                        <td><strong>{student.kategoria ? `Kat. ${student.kategoria}` : '—'}</strong></td>
+                        <td>{student.pkk || '—'}</td>
+                        <td><strong>{summary.completedHours.toFixed(1)} h</strong></td>
+                        <td>
+                          <span>{summary.completedCount} zakończonych</span>
+                          <small>{summary.upcomingCount} zaplanowanych</small>
+                        </td>
+                        <td>
+                          <span className={`owner-status-pill ${isCompleted ? 'owner-status-completed' : 'owner-status-active'}`}>
+                            <span />
+                            {isCompleted ? 'Kurs zakończony' : 'Aktywny'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!isLoadingStudents && filteredStudents.length === 0 && (
+                    <tr>
+                      <td className="owner-empty-cell" colSpan={8}>
+                        {students.length === 0 ? 'Brak przypisanych kursantów.' : 'Nie znaleziono kursantów.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
 
         {/* ─── ZAKŁADKA 1: DYSPOZYCJA MIESIĘCZNA ──────────────────────── */}
         {activeTab === 'dyspozycja' && (

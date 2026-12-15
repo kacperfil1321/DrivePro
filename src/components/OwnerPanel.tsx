@@ -16,6 +16,8 @@ import {
 import { supabase, supabaseUrl, supabasePublishableKey } from '../lib/supabase';
 import { fetchSchool, saveSchool } from '../lib/schoolService';
 import type { School } from '../types';
+import NotificationCenter from './NotificationCenter';
+import { createNotification } from '../lib/notificationService';
 
 type OwnerTab = 'school' | 'instructors' | 'students' | 'calendar' | 'rides';
 type AvailabilityStatus = 'submitted' | 'confirmed';
@@ -591,6 +593,23 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
           ? { ...student, instructorId: data.id_instruktora }
           : student
       )));
+
+      if (instructorId !== null) {
+        const student = students.find((item) => item.id === studentId);
+        const instructor = instructors.find((item) => item.id === instructorId);
+        if (instructor?.user_id) {
+          await createNotification({
+            recipientUserId: instructor.user_id,
+            recipientRole: 'instructor',
+            type: 'student_assigned',
+            title: 'Nowy kursant został przypisany',
+            message: student
+              ? `Przypisano Cię do kursanta ${student.firstName} ${student.lastName}.`
+              : 'Przypisano Ci nowego kursanta.',
+            referenceId: studentId,
+          });
+        }
+      }
     } catch (error) {
       setStudentsError(
         error instanceof Error
@@ -1388,6 +1407,7 @@ export const OwnerPanel: React.FC<Props> = ({ onExit }) => {
 
   return (
     <div className="owner-app-shell">
+      <NotificationCenter />
       <header className="owner-topbar">
         <div className="owner-brand">
           <span className="owner-brand-icon"><svg viewBox="0 0 36 36" fill="none"><circle cx="18" cy="18" r="15.5" stroke="currentColor" strokeWidth="2.5" /><circle cx="18" cy="18" r="4.5" stroke="currentColor" strokeWidth="2.5" /><path d="M18 2.5v11m-11.5 13 8-6m14.5 6-8-6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg></span>
