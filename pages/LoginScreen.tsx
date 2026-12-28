@@ -80,6 +80,10 @@ export default function LoginScreen({ onLogin, onRegister }: LoginScreenProps) {
             value={password}
           />
 
+          <Pressable accessibilityRole="button" style={styles.forgotPasswordButton}>
+            <Text style={styles.forgotPasswordText}>Nie pamiętam hasła</Text>
+          </Pressable>
+
           {errorMessage ? <Text style={styles.errorMessage}>{errorMessage}</Text> : null}
 
           <Pressable
