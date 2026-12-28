@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import CalendarPanel from '../components/CalendarPanel';
 import ContactScreen from './ContactScreen';
 import DocumentsScreen from './DocumentsScreen';
@@ -54,6 +60,7 @@ export default function UserScreen({
   onLogout,
   onUpdateProfile,
 }: UserScreenProps) {
+  const { height: windowHeight } = useWindowDimensions();
   const [activeSection, setActiveSection] = useState<SectionId | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [courseHours, setCourseHours] = useState<number | null>(null);
@@ -66,6 +73,7 @@ export default function UserScreen({
   const isLoadingDrivingLessons = Boolean(email) && !currentDrivingLessonsResult;
   const displayName = name?.trim() || 'Kursancie';
   const initial = name?.trim().charAt(0).toLocaleUpperCase('pl-PL') || 'U';
+  const shortcutHeight = Math.max(72, Math.min(150, (windowHeight - 430) / 2));
   useEffect(() => {
     let isActive = true;
 
@@ -160,13 +168,14 @@ export default function UserScreen({
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.screenContent}
+      scrollEnabled={activeSection !== null}
+      bounces={false}
+      showsVerticalScrollIndicator={false}
     >
       <View style={styles.header}>
         <View style={styles.headerContent}>
           <View style={styles.brandRow}>
-            <Text style={styles.brand}>
-              AUTO<Text style={styles.brandAccent}>-START</Text>
-            </Text>
+            <Text style={styles.brand}>ProDrive</Text>
             <Pressable
               accessibilityRole="button"
               onPress={onLogout}
@@ -266,7 +275,7 @@ export default function UserScreen({
             </Pressable>
           </View>
 
-          <View style={styles.shortcutBlock}>
+          <View style={[styles.shortcutBlock, { height: shortcutHeight * 2 }]}>
             {shortcuts.map((shortcut, index) => (
               <Pressable
                 key={shortcut.id}
@@ -275,6 +284,7 @@ export default function UserScreen({
                 onPress={() => setActiveSection(shortcut.id)}
                 style={[
                   styles.shortcutButton,
+                  { height: '50%' },
                   (index === 0 || index === 3) && styles.shortcutBlue,
                   (index === 1 || index === 2) && styles.shortcutPale,
                   index % 2 === 0 && styles.shortcutRightBorder,

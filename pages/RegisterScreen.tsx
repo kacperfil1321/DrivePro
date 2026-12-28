@@ -111,9 +111,7 @@ export default function RegisterScreen({ onBack, onRegister }: RegisterScreenPro
       >
         {isCompact ? null : (
           <View style={styles.logoSection}>
-            <Text style={styles.logoText}>
-              AUTO<Text style={styles.logoAccent}>-START</Text>
-            </Text>
+            <Text style={styles.logoText}>ProDrive</Text>
             <Text style={styles.logoCaption}>SZKOŁA NAUKI JAZDY</Text>
           </View>
         )}

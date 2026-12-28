@@ -21,6 +21,7 @@ export default function LoginScreen({ onLogin, onRegister }: LoginScreenProps) {
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
   async function handleSubmit() {
     if (!email.trim() || !password) {
@@ -46,9 +47,7 @@ export default function LoginScreen({ onLogin, onRegister }: LoginScreenProps) {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.logoSection}>
-          <Text style={styles.logoText}>
-            AUTO<Text style={styles.logoAccent}>-START</Text>
-          </Text>
+          <Text style={styles.logoText}>ProDrive</Text>
           <Text style={styles.logoCaption}>SZKOŁA NAUKI JAZDY</Text>
         </View>
 
@@ -70,15 +69,27 @@ export default function LoginScreen({ onLogin, onRegister }: LoginScreenProps) {
           />
 
           <Text style={styles.label}>Hasło</Text>
-          <TextInput
-            autoComplete="current-password"
-            onChangeText={setPassword}
-            placeholder="Wpisz hasło"
-            placeholderTextColor="#8A94A6"
-            secureTextEntry
-            style={styles.input}
-            value={password}
-          />
+          <View style={styles.passwordFieldContainer}>
+            <TextInput
+              autoComplete="current-password"
+              onChangeText={setPassword}
+              placeholder="Wpisz hasło"
+              placeholderTextColor="#8A94A6"
+              secureTextEntry={!isPasswordVisible}
+              style={[styles.input, styles.passwordInput]}
+              value={password}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isPasswordVisible ? 'Ukryj hasło' : 'Pokaż hasło'}
+              onPress={() => setIsPasswordVisible((visible) => !visible)}
+              style={styles.passwordVisibilityButton}
+            >
+              <Text style={styles.passwordVisibilityText}>
+                {isPasswordVisible ? 'Ukryj' : 'Pokaż'}
+              </Text>
+            </Pressable>
+          </View>
 
           <Pressable accessibilityRole="button" style={styles.forgotPasswordButton}>
             <Text style={styles.forgotPasswordText}>Nie pamiętam hasła</Text>
